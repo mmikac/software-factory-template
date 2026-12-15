@@ -100,19 +100,22 @@ logs: ## Tail service logs (S=<service> for one)
 
 # ---- Checks ----------------------------------------------------------------
 lint: ## Lint (nx affected)
+	@scripts/check/node-version.sh
 	$(NX_RUN) -t lint
 
 typecheck: ## Type check (nx affected)
+	@scripts/check/node-version.sh
 	$(NX_RUN) -t typecheck
 
 test: ## Unit tests (nx affected)
+	@scripts/check/node-version.sh
 	$(NX_RUN) -t test
 
 test-int: ## Integration tests against this worktree's services (nx affected); starts services if needed
 	@if [ -z "$(ALL)" ] && [ -z "$$(pnpm exec nx show projects --affected --base=$(NX_BASE) --withTarget=test-int 2>/dev/null)" ]; then \
 	  echo "test-int: no affected projects with integration tests, skipped"; \
 	else \
-	  $(MAKE) services && $(NX_RUN) -t test-int; \
+	  scripts/check/node-version.sh && $(MAKE) services && $(NX_RUN) -t test-int; \
 	fi
 
 hasura-check: ## Hasura migrations apply cleanly, metadata consistent, nothing pending
@@ -136,6 +139,7 @@ test-hooks: ## Self-test for the Claude Code hooks (guard + Stop hook) and facto
 
 check: ## Everything that applies to the change. The Stop hook runs this.
 	@echo "== check (base $(NX_BASE)$(if $(ALL), ALL,)) =="
+	@scripts/check/node-version.sh
 	$(MAKE) test-hooks
 	$(MAKE) lint
 	$(MAKE) typecheck

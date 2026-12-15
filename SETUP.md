@@ -4,7 +4,7 @@ One-time setup for a new project created from this template (Phase 1: Linear, `/
 
 ## 1. Prerequisites (host)
 - Git, GNU Make, Docker with Compose v2 (Docker Desktop, OrbStack, or Docker Engine), ~6 GB free RAM for the services.
-- Node.js **24.9+** (Nest 12 is ESM-only; Jest loads it only on Node 24.9+) and Corepack (`corepack enable` gives you the pinned pnpm).
+- Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions) (Nest 12 is ESM-only; Jest loads it only on Node 24.9+) and Corepack (`corepack enable` gives you the pinned pnpm).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) and the GitHub CLI (`gh`).
 - Or use the devcontainer (section 6), which has all of these.
 
