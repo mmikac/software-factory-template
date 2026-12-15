@@ -1,0 +1,61 @@
+# Software factory configuration (docs/factory/SPEC.md section 15).
+# Phase 1 uses: tracker=linear, linear.*, scope, labels, statuses, budgets.
+# Everything marked (Phase N) is read by code that is not built yet.
+
+tracker: linear            # linear | jira (jira: Phase 3)
+
+linear:
+  team: ENG                # your Linear team KEY (the prefix of issue ids, e.g. ENG-123)
+
+jira:                      # (Phase 3)
+  site: example.atlassian.net
+  project: ENG
+
+scope:
+  include: [active_sprint, backlog]   # Linear: active cycle + backlog-type states
+  code_only_in_active_sprint: true    # open question; default true (backlog = refine only)
+
+label: claude              # eligible for the factory
+lock_label: claude-working # set on pickup, removed at the end
+blocked_label: claude-blocked  # circuit breaker fired; needs a human
+
+# Factory status -> tracker status name. Create these in Linear (SETUP.md).
+statuses:
+  todo: Todo
+  needs_input: Needs input
+  plan_review: Plan review
+  ready_for_dev: Ready for dev
+  in_progress: In progress
+  in_review: In review
+  done: Done
+  released: Released
+
+dispatcher:                # (Phase 2)
+  poll_seconds: 120
+  max_concurrency: 2       # open question
+
+# Enforced by scripts/factory/budget.mjs (which /pick calls) and the Stop hook.
+budgets:
+  max_turns_per_step: 60          # passed as --max-turns by `make pick`
+  max_tokens_per_ticket: 2000000  # input + output + cache-write tokens, summed over runs
+  max_fix_rounds: 3               # then: claude-blocked + Needs input + summary
+
+quality:
+  min_changed_coverage: 80   # open question (Phase 3)
+  mutation_testing: false    # (Phase 3)
+
+review_routing:              # (Phase 2) which extra reviewers run, by changed paths
+  security: ["**/auth/**", "**/guards/**", "**/*.dto.ts", "package.json", "pnpm-lock.yaml"]
+  performance: ["**/*.repository.ts", "**/*.sql", "hasura/**", "**/*.resolver.ts"]
+
+# Must match the `model:` in each .claude/agents/<name>.md (make test-hooks checks it).
+models:
+  triage: haiku
+  advisor: opus
+  coder: sonnet
+  qa: sonnet           # (Phase 2)
+  reviewer: opus
+  security: sonnet     # (Phase 2)
+  performance: sonnet  # (Phase 2)
+  docs: sonnet         # (Phase 2)
+  release: sonnet      # (Phase 4)
