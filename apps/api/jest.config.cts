@@ -9,7 +9,8 @@ swcJestConfig.swcrc = false;
 /** Unit tests: `*.spec.ts`, no services. Integration tests live in jest.int.config.cts. */
 module.exports = {
   displayName: 'api',
-  preset: '../../jest.preset.js',
+  // Nx's Jest preset, inlined (no separate jest.preset.js).
+  ...require('@nx/jest/preset').default,
   testEnvironment: 'node',
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],

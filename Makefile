@@ -134,8 +134,9 @@ hasura: ## Hasura CLI against this worktree: make hasura ARGS="migrate status --
 hasura-seed: ## Apply hasura/seeds to this worktree's database (dev only)
 	$(HASURA_CLI) seed apply --database-name default
 
-test-hooks: ## Self-test for the Claude Code hooks (guard + Stop hook) and factory helpers
-	@node --test --test-reporter=dot .claude/hooks/hooks.test.mjs scripts/factory/budget.test.mjs
+test-hooks: ## Type-check + self-test the Claude Code hooks (guard, Stop hook) and factory helpers
+	@pnpm exec tsc -p tsconfig.scripts.json
+	@node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/budget.test.ts
 
 check: ## Everything that applies to the change. The Stop hook runs this.
 	@echo "== check (base $(NX_BASE)$(if $(ALL), ALL,)) =="
@@ -164,11 +165,11 @@ pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID>
 	scripts/factory/pick.sh "$(T)"
 
 budget: ## Show budget / circuit breaker state (T=<ID> for one ticket)
-	@node scripts/factory/budget.mjs status $(T)
+	@node scripts/factory/budget.ts status $(T)
 
 budget-reset: ## Human only: reset a ticket's breaker after unblocking it: make budget-reset T=<ID>
 	@test -n "$(T)" || { echo "usage: make budget-reset T=<TICKET-ID>"; exit 2; }
-	node scripts/factory/budget.mjs reset "$(T)"
+	node scripts/factory/budget.ts reset "$(T)"
 
 # ---- Later phases (stubs) --------------------------------------------------
 define todo

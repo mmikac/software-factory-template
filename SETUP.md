@@ -96,7 +96,7 @@ Agents may `gh pr create/view/edit/comment`; `gh pr merge` is denied and blocked
 - [x] Do not allow bypassing the above settings (also applies to admins)
 There is no cloud CI (spec section 1): `make check` runs locally and the Stop hook enforces it. If you add CI later, also require its status check.
 
-The local guard hook (`.claude/hooks/guard.mjs`) blocks pushes to `main` and force-pushes too, but branch protection is the real backstop.
+The local guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and force-pushes too, but branch protection is the real backstop.
 
 ## 6. Sandbox (devcontainer)
 `.devcontainer/` is Anthropic's reference Claude Code devcontainer with its default-deny firewall, extended for this stack:
@@ -110,9 +110,9 @@ Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .
 | Safeguard | Where |
 |---|---|
 | Stop hook: `make check` must pass (exit 2), gives up after `max_fix_rounds` consecutive blocks | `.claude/hooks/stop-check.sh` |
-| PreToolUse guard: no push to `main`, no force-push, no merge, no prod deploy, no edits/rm outside the worktree, no raw compose, no `.env`, read-only roles stay read-only | `.claude/hooks/guard.mjs` |
+| PreToolUse guard: no push to `main`, no force-push, no merge, no prod deploy, no edits/rm outside the worktree, no raw compose, no `.env`, read-only roles stay read-only | `.claude/hooks/guard.ts` |
 | Permission allowlist: make, git, gh (no merge), nx, pnpm, budget helper, Linear tools; everything else asks | `.claude/settings.json` |
-| Budget + circuit breaker per ticket (turns, tokens, fix rounds) | `scripts/factory/budget.mjs`, `make pick`, `/pick` |
+| Budget + circuit breaker per ticket (turns, tokens, fix rounds) | `scripts/factory/budget.ts`, `make pick`, `/pick` |
 | Isolated env per worktree (compose project + port offset) | `make wt`, `scripts/worktree/` |
 | Hook self-tests | `make test-hooks` (runs inside `make check`) |
 

@@ -1,13 +1,15 @@
 import nx from "@nx/eslint-plugin";
+import type { Linter } from "eslint";
 
-const eslintConfig = [
+const eslintConfig: Linter.Config[] = [
     ...nx.configs["flat/base"],
     ...nx.configs["flat/typescript"],
     ...nx.configs["flat/javascript"],
     {
         ignores: [
             "**/dist",
-            "**/out-tsc"
+            "**/out-tsc",
+            "**/test-output"
         ]
     },
     {

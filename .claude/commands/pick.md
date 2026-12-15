@@ -17,7 +17,7 @@ Argument: `$ARGUMENTS` (empty = pick the next eligible ticket).
 - Without: ask **triage** for the eligible list; take the first one. If none, report "no eligible tickets" and stop.
 
 ## 2. Budget and circuit breaker
-Run `node scripts/factory/budget.mjs check <ID>`.
+Run `node scripts/factory/budget.ts check <ID>`.
 - Exit 3 → go to **Blocked** (section 6) with the message it printed. Do nothing else.
 
 ## 3. Lock
@@ -59,7 +59,7 @@ Execution must run **inside the ticket's worktree**, so every edit, test and com
 4. `make up`.
 5. Ask **coder** to implement: give it the ticket id, the **Plan** and **Test cases** sections verbatim, the acceptance criteria, and whether a destructive migration is approved.
 6. Run `make check` yourself.
-   - Fails → `node scripts/factory/budget.mjs fix-round <ID> --reason "<short cause>"`. Exit 3 → **Blocked** (6). Otherwise send the failure output to **coder** and repeat from 6.
+   - Fails → `node scripts/factory/budget.ts fix-round <ID> --reason "<short cause>"`. Exit 3 → **Blocked** (6). Otherwise send the failure output to **coder** and repeat from 6.
 7. Ask **reviewer** to review the branch (`git diff origin/main...HEAD`) against the plan and criteria.
    - `request-changes` → `fix-round` as above (exit 3 → Blocked), send the blocking findings to **coder**, then back to 6.
 8. Rebase on `origin/main` (`git fetch origin main && git rebase origin/main`), run `make check` again, then `git push -u origin HEAD`. Never push to `main`, never force-push. If the rebase conflicts in a way you can't resolve within the plan, treat it as a failed round.
@@ -91,4 +91,4 @@ Execution must run **inside the ticket's worktree**, so every edit, test and com
 3. Go to 7.
 
 ## 7. Finish
-Remove the `lock_label` from the ticket (always). Then report in 5 lines or fewer: ticket, step run, new status, links (PR / comment), budget state (`node scripts/factory/budget.mjs check <ID>`).
+Remove the `lock_label` from the ticket (always). Then report in 5 lines or fewer: ticket, step run, new status, links (PR / comment), budget state (`node scripts/factory/budget.ts check <ID>`).

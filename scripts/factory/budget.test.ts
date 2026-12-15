@@ -7,11 +7,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { BREAKER_EXIT, createStore, loadBudgets, run } from './budget.mjs';
+import { BREAKER_EXIT, createStore, loadBudgets, run, type Limits, type RunContext, type TicketBudget } from './budget.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const limits = { maxTurnsPerStep: 10, maxTokensPerTicket: 1000, maxFixRounds: 3 };
-const fresh = () => ({ store: createStore(mkdtempSync(path.join(tmpdir(), 'budget-'))), limits });
+const limits: Limits = { maxTurnsPerStep: 10, maxTokensPerTicket: 1000, maxFixRounds: 3 };
+const fresh = (): RunContext => ({ store: createStore(mkdtempSync(path.join(tmpdir(), 'budget-'))), limits });
 
 test('a new ticket is within budget', () => {
   const ctx = fresh();
@@ -52,7 +52,7 @@ test('record-json reads claude -p output and trips on max turns', () => {
   );
   const res = run(['record-json', 'ENG-1', file, '--step', 'execute'], ctx);
   assert.equal(res.code, BREAKER_EXIT);
-  const [state] = JSON.parse(run(['status', 'ENG-1'], ctx).out);
+  const [state] = JSON.parse(run(['status', 'ENG-1'], ctx).out) as TicketBudget[];
   assert.equal(state.tokens, 60, 'cache reads are not counted');
   assert.equal(state.turns, 10);
 });
@@ -67,14 +67,16 @@ test('factory.config.yaml budgets load', () => {
 });
 
 test('agent models match factory.config.yaml', () => {
-  const models = parse(readFileSync(path.join(root, 'factory.config.yaml'), 'utf8')).models;
+  const config = parse(readFileSync(path.join(root, 'factory.config.yaml'), 'utf8')) as { models: Record<string, string> };
+  const { models } = config;
   const dir = path.join(root, '.claude', 'agents');
   const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
   assert.ok(files.length >= 4);
   for (const f of files) {
     const fm = readFileSync(path.join(dir, f), 'utf8').match(/^---\n([\s\S]*?)\n---/);
     assert.ok(fm, `${f} has frontmatter`);
-    const meta = parse(fm[1]);
+    if (!fm) continue;
+    const meta = parse(fm[1]) as { name: string; model: string };
     assert.equal(meta.name, f.replace(/\.md$/, ''), `${f} name`);
     assert.equal(meta.model, models[meta.name], `${f} model matches factory.config.yaml`);
   }

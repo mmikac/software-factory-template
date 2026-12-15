@@ -9,16 +9,21 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const guard = path.join(here, 'guard.mjs');
+const guard = path.join(here, 'guard.ts');
 
 // A throwaway git repo on a feature branch, so "current branch" checks are deterministic.
 const repo = mkdtempSync(path.join(tmpdir(), 'guard-test-'));
-const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
 git('init', '-q', '-b', 'main');
 git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
 git('switch', '-q', '-c', 'claude/eng-1');
 
-function run(input, cwd = repo) {
+interface Result {
+  code: number | null;
+  stderr: string;
+}
+
+function run(input: Record<string, unknown>, cwd: string = repo): Result {
   const res = spawnSync('node', [guard], {
     input: JSON.stringify({ cwd, ...input }),
     env: { ...process.env, CLAUDE_PROJECT_DIR: cwd },
@@ -26,7 +31,7 @@ function run(input, cwd = repo) {
   });
   return { code: res.status, stderr: res.stderr };
 }
-const bash = (command, extra = {}) => run({ tool_name: 'Bash', tool_input: { command }, ...extra });
+const bash = (command: string, extra: Record<string, unknown> = {}): Result => run({ tool_name: 'Bash', tool_input: { command }, ...extra });
 
 const blocked = [
   'git push origin main',
@@ -52,7 +57,7 @@ const blocked = [
   'cat .env',
   'FOO=1 sudo git push origin main',
   'make budget-reset T=ENG-1',
-  'node scripts/factory/budget.mjs reset ENG-1',
+  'node scripts/factory/budget.ts reset ENG-1',
   'rm -f .factory/budget/ENG-1.json',
   'echo {} > .factory/budget/ENG-1.json',
 ];
@@ -74,8 +79,8 @@ const allowed = [
   'pnpm exec nx affected -t test',
   'gh pr create --fill',
   'cat .env.test',
-  'node scripts/factory/budget.mjs check ENG-1',
-  'node scripts/factory/budget.mjs fix-round ENG-1 --reason lint',
+  'node scripts/factory/budget.ts check ENG-1',
+  'node scripts/factory/budget.ts fix-round ENG-1 --reason lint',
   'make budget T=ENG-1',
 ];
 for (const command of allowed) {
@@ -119,13 +124,13 @@ test('keeps read-only agents read-only', () => {
 // ---- Stop hook ---------------------------------------------------------------
 const stopHook = path.join(here, 'stop-check.sh');
 
-function stopRepo(makefile) {
+function stopRepo(makefile: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'stop-test-'));
   writeFileSync(path.join(dir, 'Makefile'), makefile);
   writeFileSync(path.join(dir, 'factory.config.yaml'), 'budgets:\n  max_fix_rounds: 2\n');
   return dir;
 }
-const stop = (dir, input) =>
+const stop = (dir: string, input: Record<string, unknown>) =>
   spawnSync('bash', [stopHook], {
     input: JSON.stringify(input),
     env: { ...process.env, CLAUDE_PROJECT_DIR: dir },

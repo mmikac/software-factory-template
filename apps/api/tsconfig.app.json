@@ -21,10 +21,9 @@
     "jest.config.cts",
     "src/**/*.spec.ts",
     "src/**/*.test.ts",
-    "eslint.config.js",
-    "eslint.config.cjs",
-    "eslint.config.mjs",
     "jest.int.config.cts",
-    "src/**/*.int-spec.ts"
+    "src/**/*.int-spec.ts",
+    "eslint.config.ts",
+    "webpack.config.ts"
   ]
 }

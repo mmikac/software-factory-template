@@ -40,7 +40,7 @@
       "Bash(pnpm exec jest:*)",
       "Bash(npx nx:*)",
       "Bash(nx:*)",
-      "Bash(node scripts/factory/budget.mjs:*)",
+      "Bash(node scripts/factory/budget.ts:*)",
       "mcp__linear__list_issues",
       "mcp__linear__get_issue",
       "mcp__linear__list_comments",
@@ -76,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.ts",
             "timeout": 10
           }
         ]

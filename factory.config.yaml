@@ -34,7 +34,7 @@ dispatcher:                # (Phase 2)
   poll_seconds: 120
   max_concurrency: 2       # open question
 
-# Enforced by scripts/factory/budget.mjs (which /pick calls) and the Stop hook.
+# Enforced by scripts/factory/budget.ts (which /pick calls) and the Stop hook.
 budgets:
   max_turns_per_step: 60          # passed as --max-turns by `make pick`
   max_tokens_per_ticket: 2000000  # input + output + cache-write tokens, summed over runs

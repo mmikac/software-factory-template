@@ -16,7 +16,7 @@ Everything below is **not built**. Phase 1 (spec section 18) is. Each item names
 | graphify (`graphifyy[mcp]`): MCP server in `.mcp.json`, git hook rebuilding the graph, CLAUDE.md "graph first" rule becomes real | `.devcontainer/Dockerfile` (commented), CLAUDE.md |
 | Docusaurus site in `/docs` (Getting started, Architecture, API, Runbooks, ADRs, Factory), `make docs` inside `make check` | `docs/README.md`, `make docs` |
 | Learning loop: rejected plans / requested changes become rules in CLAUDE.md or a skill, via PR | `/pick` |
-| `.claude/agents/*` model drift check covers new agents | `scripts/factory/budget.test.mjs` |
+| `.claude/agents/*` model drift check covers new agents | `scripts/factory/budget.test.ts` |
 
 ## Phase 3: scale
 | Item | Stub / place |
@@ -26,7 +26,7 @@ Everything below is **not built**. Phase 1 (spec section 18) is. Each item names
 | StrykerJS mutation tests on changed files | `make mutation` |
 | Coverage threshold on changed code (`quality.min_changed_coverage`) | `make check` |
 | Nightly regression via the dispatcher; failures become tickets | dispatcher |
-| Metrics (`.factory/metrics.jsonl`, one line per run) + `make factory-report` weekly summary | `scripts/metrics/README.md` (budget.mjs already appends usage lines) |
+| Metrics (`.factory/metrics.jsonl`, one line per run) + `make factory-report` weekly summary | `scripts/metrics/README.md` (budget.ts already appends usage lines) |
 | Playwright (web), Maestro (mobile) when those apps exist | `apps/` |
 
 ## Phase 4: release

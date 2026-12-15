@@ -20,7 +20,7 @@ if [[ -d "$wt" && "$(pwd)" != "$wt" ]]; then
   cd "$wt"
 fi
 
-node scripts/factory/budget.mjs check "$id"
+node scripts/factory/budget.ts check "$id"
 max_turns="$(node -e 'const {parse}=require("yaml");const c=parse(require("fs").readFileSync("factory.config.yaml","utf8"));console.log(c.budgets?.max_turns_per_step??60)')"
 
 mkdir -p .factory/runs
@@ -34,6 +34,6 @@ claude -p "/pick ${id}" \
 status=$?
 set -e
 
-node scripts/factory/budget.mjs record-json "$id" "$out" --step pick || true
+node scripts/factory/budget.ts record-json "$id" "$out" --step pick || true
 node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(j.result??"")' "$out" 2>/dev/null || true
 exit "$status"
