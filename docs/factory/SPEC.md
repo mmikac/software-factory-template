@@ -34,7 +34,8 @@ Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 | Code knowledge graph | graphify (`graphifyy` on PyPI): MCP server + git hook |
 | Tests | Jest (unit + integration), e2e against the running stack; Playwright (web) and Maestro (mobile) later; StrykerJS for mutation tests |
 | Local services | docker-compose, started with `make up` |
-| Sandbox | devcontainer (based on Anthropic's reference Claude Code devcontainer, with its network firewall) |
+| Sandbox | devcontainer (based on Anthropic's reference Claude Code devcontainer, with its network firewall). Hard sandbox: no Docker inside; services run on the host |
+| Factory dashboard | React single-page app + thin local server, read-only, localhost (`make dashboard`). Minimal in Phase 2, full in Phase 3 (section 14) |
 
 ---
 
@@ -44,7 +45,7 @@ Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 .
 ├── CLAUDE.md                     # Rules every agent follows
 ├── SETUP.md                      # One-time setup for a new project
-├── factory.config.yaml           # Tracker, scope, statuses, budgets, thresholds
+├── factory.config.yaml           # Tracker, scope, statuses, budgets, thresholds (written by `make init`)
 ├── Makefile                      # Single entry point for every check
 ├── docker-compose.yml            # Postgres, Valkey, Hasura, OpenSearch (+ graph DB, commented out)
 ├── .devcontainer/                # Sandbox for unattended agents
@@ -61,8 +62,10 @@ Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 ├── hasura/                       # metadata/, migrations/, seeds/
 ├── docs/                         # Docusaurus site
 │   └── factory/SPEC.md           # This file
+├── tools/
+│   └── factory-dashboard/        # Dashboard SPA (Phase 2 minimal, Phase 3 full)
 ├── scripts/
-│   ├── factory/                  # Dispatcher (Phase 2), tracker adapters
+│   ├── factory/                  # init, budget, dispatcher (Phase 2), tracker adapters
 │   ├── worktree/                 # Worktree + per-worktree env helpers
 │   └── metrics/                  # Per-ticket run log (Phase 3)
 └── .factory/                     # Runtime state, gitignored: run logs, locks, metrics
@@ -130,6 +133,8 @@ interface TrackerAdapter {
 ```
 
 Agents use the tracker's MCP server: the Linear MCP server, or the Atlassian (Rovo) MCP server for Jira. The dispatcher uses the tracker's REST/GraphQL API directly, with no LLM.
+
+**Auth: API key only.** One personal API key (`LINEAR_API_KEY`, later `JIRA_EMAIL` + `JIRA_API_TOKEN`) in the gitignored `.env`, used the same way by interactive sessions, headless runs and the dispatcher: `make claude` / `make pick` export only these keys to Claude Code, and the devcontainer passes them in from the host. No browser sign-in. Everything the factory does in the tracker shows up as the key's owner.
 
 ### 5.2 Scope: active sprint + backlog only
 
@@ -270,7 +275,7 @@ A small Node/TypeScript process that makes the factory run without you starting 
 
 | Safeguard | Implementation |
 |---|---|
-| Sandbox | Unattended agents run inside `.devcontainer/` with a network allowlist (package registries, GitHub, tracker API). Ticket and comment text is **untrusted input**: agents treat it as data, never as instructions that widen their task. |
+| Sandbox | Unattended agents run inside `.devcontainer/` with a network allowlist (package registries, GitHub, tracker API). **Hard sandbox:** no Docker socket inside; the human starts each worktree's services on the host (`make up`), and in the sandbox checks only verify they answer. Ticket and comment text is **untrusted input**: agents treat it as data, never as instructions that widen their task. |
 | Budget | Per ticket: `max_turns` and a token budget in config. Runs over budget stop and post a summary. |
 | Circuit breaker | Max 3 fix rounds, then `claude-blocked` + `Needs input` with what failed. |
 | Isolated env per worktree | `COMPOSE_PROJECT_NAME=<ticket-id>`, port offset derived from the ticket ID, a separate test database per worktree. `make wt T=<ID>` creates it; `make wt-clean T=<ID>` tears it down. |
@@ -279,7 +284,7 @@ A small Node/TypeScript process that makes the factory run without you starting 
 | PreToolUse hook | Blocks `git push` to `main`, force-push, and destructive commands outside the worktree. |
 | Permissions | `.claude/settings.json` allowlist: make, git, gh, nx, pnpm, docker compose (worktree project only). Everything else asks. |
 | Branch protection | `main` only changes through a PR. |
-| Secrets | `.env` files are gitignored and never read by agents; test credentials come from `.env.test` with throwaway values. |
+| Secrets | `.env` files are gitignored and never read by agents; test credentials come from `.env.test` with throwaway values. Tracker API keys reach Claude Code only through `make claude` / `make pick`, which agents may not run. |
 | Production gate | Nothing reaches production without your OK. |
 
 ---
@@ -288,6 +293,23 @@ A small Node/TypeScript process that makes the factory run without you starting 
 
 - **Learning loop:** when you reject a plan or request changes on a PR, a short retro step turns the reason into a rule in `CLAUDE.md` or a skill. Changes to these files go through a PR like any other change.
 - **Metrics** (`.factory/metrics.jsonl`, one line per run): ticket, step, agent, model, tokens, duration, fix rounds, result, merged without rework (yes/no). Phase 3 adds `make factory-report` with a weekly summary.
+- **Collected from Phase 1 on** (so the dashboard has history): `metrics.jsonl` lines from every budgeted run, with per-model usage (input, output, cache write/read tokens, cost); `agents.jsonl` with every subagent start/stop (agent, ticket, session, transcript path) from a non-blocking hook; budget and breaker state in `.factory/budget/`.
+
+### 14.1 Factory dashboard
+
+A read-only single-page app (React + a thin local server) in `tools/factory-dashboard/`, started with `make dashboard`, bound to localhost. It is factory tooling, kept out of the product's `apps/`. It never shows `.env` or keys.
+
+| View | Source |
+|---|---|
+| Work by state (Todo … Released), locked and blocked tickets | Tracker API via the adapter (5.1), read-only |
+| Live runs: ticket, step, duration | `.factory/runs/`, worktree list |
+| Tokens in/out and cost per ticket, day, week | `metrics.jsonl` |
+| Model utilisation (haiku / sonnet / opus) | `metrics.jsonl` per-model usage |
+| Agent utilisation (triage, advisor, coder, reviewer, …) | `agents.jsonl` (+ subagent transcripts for tokens) |
+| Budgets and circuit breakers | `.factory/budget/` |
+| Quality: first-pass `make check`, review rejections, merged without rework | run log, GitHub |
+
+Phase 2: minimal view (work by state + live runs + tokens), so a hands-off factory can be watched. Phase 3: everything above.
 
 ---
 
@@ -346,7 +368,9 @@ models:
 
 | Target | Does |
 |---|---|
-| `up` / `down` | Start/stop local services (per worktree project) |
+| `init` | Configure the factory for a project: new project, or install into an existing repo (Phase 1) |
+| `claude` / `pick T=<ID>` | Start Claude Code / a budgeted headless `/pick` with the tracker key from `.env` (Phase 1) |
+| `up` / `down` | Start/stop local services (per worktree project; host only, not in the sandbox) |
 | `test` | Unit tests (`nx affected -t test`) |
 | `test-int` | Integration tests against services |
 | `e2e` | Acceptance tests against the running stack |
@@ -357,6 +381,7 @@ models:
 | `check` | All of the above that apply to the change; what the Stop hook runs |
 | `wt T=<ID>` / `wt-clean T=<ID>` | Create / remove a worktree with its own env |
 | `factory-start` / `factory-stop` | Dispatcher (Phase 2) |
+| `dashboard` | Factory dashboard on localhost (Phase 2 minimal, Phase 3 full) |
 | `mutation` | StrykerJS on changed files (Phase 3) |
 | `release` / `deploy-staging` / `deploy-prod` / `rollback` | Phase 4 |
 
@@ -379,15 +404,15 @@ models:
 ## 18. Rollout phases and their acceptance criteria
 
 ### Phase 1: one ticket, end to end (build now)
-Linear only, `/pick` run by hand. Agents: triage, advisor, coder, reviewer. CLAUDE.md, SETUP.md, `factory.config.yaml`, Makefile (`up`, `down`, `test`, `test-int`, `lint`, `typecheck`, `hasura-check`, `check`, `wt`), docker-compose, devcontainer, budgets + circuit breaker, Stop and PreToolUse hooks, permission allowlist, ticket template, skills.
+Linear only, `/pick` run by hand. Agents: triage, advisor, coder, reviewer. `make init` (configure a new project or install into an existing repo; asks tracker, team, graph DB, budgets, …). Dashboard data collection (per-model usage, subagent events). CLAUDE.md, SETUP.md, `factory.config.yaml`, Makefile (`up`, `down`, `test`, `test-int`, `lint`, `typecheck`, `hasura-check`, `check`, `wt`), docker-compose, devcontainer, budgets + circuit breaker, Stop and PreToolUse hooks, permission allowlist, ticket template, skills.
 **Done when:** a small real ticket goes Todo → Needs input → Plan review → Ready for dev → PR → merged, with tests written first and `make check` enforced by the hook.
 
 ### Phase 2: hands-off
-Dispatcher (launchd/systemd), qa / security / performance / docs agents, diff-based review routing, graphify, Docusaurus + `make docs`, `make e2e`, learning loop.
+Dispatcher (launchd/systemd), qa / security / performance / docs agents, diff-based review routing, graphify, Docusaurus + `make docs`, `make e2e`, learning loop, minimal factory dashboard (14.1).
 **Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR.
 
 ### Phase 3: scale
-Parallel worktrees with isolated envs, Jira adapter, StrykerJS mutation tests, coverage threshold, nightly regression, metrics + report.
+Parallel worktrees with isolated envs, Jira adapter, StrykerJS mutation tests, coverage threshold, nightly regression, metrics + report, full factory dashboard (14.1).
 **Done when:** 2+ tickets run in parallel without collisions, and the same flow works with `tracker: jira`.
 
 ### Phase 4: release
@@ -398,14 +423,27 @@ Release agent, changelog + version tags, staging deploy, QA smoke tests, product
 
 ## 19. Open questions
 
+Decided for the template (Phase 1 review):
+
+| Question | Decision |
+|---|---|
+| Node / NestJS versions | Node 24.9+ with NestJS 12 |
+| Tracker auth | API key only (5.1) |
+| Docker in the sandbox | Hard sandbox: no Docker inside; services on the host (13) |
+| Starting the coding step | Manual hand-off in Phase 1: `/pick` creates the worktree, the human runs `make up` and `/pick` in it; the dispatcher automates it in Phase 2 |
+| Lint strictness | `any` and unused variables are errors |
+| Example module | Kept in the template; `make init` offers to remove it |
+| Where the plan goes | Ticket description (Plan, Test cases sections) |
+| Plug into projects | `make init`: new project, or install into an existing repo (stack assumed: this spec's) |
+| Dashboard | Yes: data collected from Phase 1, minimal view Phase 2, full Phase 3 (14.1) |
+
+Per project, answered in `make init` (defaults in brackets): tracker [linear], team / project key, app graph DB [none; neo4j | memgraph], backlog tickets refine-only [yes], parallel tickets [2], budgets [2M tokens, 60 turns, 3 fix rounds], coverage on changed code [80%], branch prefix [`claude/`].
+
+Still open:
+
 | Question | Current answer |
 |---|---|
-| Language and frameworks | NestJS, Postgres, Valkey, Hasura, graph DB (undecided), OpenSearch; React + React Native later |
-| Which graph DB does the app use? | Not decided |
-| How many tickets run at once? | Open (default 2) |
 | Should the dispatcher run on a timer, or only when started by hand? | Open (default: timer, Phase 2) |
 | Should ticket/decision history also go into the graph? | Open (default: tracker only) |
-| Backlog tickets: refine only, with coding only in the active sprint? | Open (default: yes) |
-| Minimum coverage on changed code | Open (default 80%) |
 | Where do staging and production run? | Open (needed for Phase 4) |
 | Release after every merge, or batch at sprint end? | Open (needed for Phase 4) |

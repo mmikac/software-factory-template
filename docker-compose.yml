@@ -1,0 +1,121 @@
+# Local services for one checkout / worktree.
+#
+# Always start it through the Makefile (`make up`), which sets:
+#   COMPOSE_PROJECT_NAME  unique per worktree, so containers, networks and volumes never collide
+#   *_PORT                base port + the worktree's PORT_OFFSET (see scripts/worktree/env.sh)
+# and loads throwaway credentials from .env.test. Values below are only fallbacks.
+
+name: ${COMPOSE_PROJECT_NAME:-factory}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    command: ["valkey-server", "--appendonly", "no", "--save", ""]
+    ports:
+      - "${VALKEY_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # cli-migrations image: applies hasura/migrations and hasura/metadata on start.
+  # `make hasura-check` re-applies them (from the mounted project) and checks consistency.
+  hasura:
+    image: hasura/graphql-engine:v2.51.10.cli-migrations-v3
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app}
+      HASURA_GRAPHQL_METADATA_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app}
+      HASURA_GRAPHQL_ADMIN_SECRET: ${HASURA_ADMIN_SECRET:-localdev-admin-secret}
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "false"
+      HASURA_GRAPHQL_DEV_MODE: "true"
+      HASURA_GRAPHQL_ENABLED_LOG_TYPES: startup, http-log, webhook-log, websocket-log, query-log
+      HASURA_GRAPHQL_UNAUTHORIZED_ROLE: anonymous
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: "false"
+    ports:
+      - "${HASURA_PORT:-8080}:8080"
+    volumes:
+      - ./hasura/migrations:/hasura-migrations:ro
+      - ./hasura/metadata:/hasura-metadata:ro
+      - ./hasura:/hasura-project:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/healthz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    environment:
+      # single-node = dev mode: bootstrap checks (memlock, nofile) only warn.
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
+    ports:
+      - "${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # ---------------------------------------------------------------------------
+  # App graph database: not decided per template (spec section 2 / 19).
+  # `make init` uncomments one option (and its volume). By hand: remove the
+  # leading "# " from every line between one option's markers. Both speak Bolt
+  # on 7687; ports are GRAPH_DB_BOLT_PORT / GRAPH_DB_HTTP_PORT from the Makefile.
+  # ---------------------------------------------------------------------------
+  # >>> graphdb:neo4j (Neo4j Community)
+  # neo4j:
+  #   image: neo4j:5-community
+  #   environment:
+  #     NEO4J_AUTH: neo4j/${GRAPH_DB_PASSWORD:-localdev-graph}
+  #     NEO4J_server_memory_heap_max__size: 512m
+  #   ports:
+  #     - "${GRAPH_DB_BOLT_PORT:-7687}:7687"
+  #     - "${GRAPH_DB_HTTP_PORT:-7474}:7474"
+  #   volumes:
+  #     - graphdb-data:/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+  #     interval: 5s
+  #     retries: 60
+  # <<< graphdb:neo4j
+  # >>> graphdb:memgraph (Memgraph: in-memory, Cypher + Bolt compatible)
+  # memgraph:
+  #   image: memgraph/memgraph-mage:latest
+  #   command: ["--log-level=WARNING", "--also-log-to-stderr"]
+  #   ports:
+  #     - "${GRAPH_DB_BOLT_PORT:-7687}:7687"
+  #   volumes:
+  #     - graphdb-data:/var/lib/memgraph
+  # <<< graphdb:memgraph
+
+volumes:
+  postgres-data:
+  opensearch-data:
+  # >>> graphdb:volume
+  # graphdb-data:
+  # <<< graphdb:volume

@@ -1,0 +1,278 @@
+#!/usr/bin/env node
+// PreToolUse guard (spec section 13). Runs with Node's built-in TypeScript
+// support (type stripping), so it uses erasable syntax only: no enums,
+// namespaces or parameter properties.
+//
+// Blocks, for every agent:
+//   - git push to main/master (explicit, via refspec, or a bare push from main)
+//   - force pushes (--force, -f, --force-with-lease, --mirror, +refspec)
+//   - merging PRs (gh pr merge, the merge API) and deploying to production
+//   - destructive commands that reach outside this worktree
+//     (rm -rf on paths outside the project, docker prune/volume rm, compose -p <other>)
+//   - Edit/Write outside this worktree, and reading .env files
+// And, when Claude Code reports which subagent is calling (agent_type), keeps
+// the read-only roles (triage, advisor, reviewer) to read-only shell commands.
+//
+// Exit 2 + stderr = block (the message goes back to Claude). Exit 0 = no opinion,
+// the normal permission rules in .claude/settings.json then apply.
+
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The fields of Claude Code's PreToolUse hook input that the guard reads. */
+export interface HookInput {
+  cwd?: string;
+  tool_name?: string;
+  tool_input?: {
+    command?: string;
+    file_path?: string;
+    notebook_path?: string;
+  };
+  /** Set by Claude Code when a subagent makes the call. */
+  agent_type?: string;
+}
+
+interface BashContext {
+  root: string;
+  cwd: string;
+  agentType: string;
+}
+
+const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['triage', 'advisor', 'reviewer']);
+const PROTECTED_BRANCHES: readonly string[] = ['main', 'master'];
+const BUDGET_SCRIPT = /budget\.ts$/;
+
+function block(reason: string): never {
+  process.stderr.write(`Blocked by .claude/hooks/guard.ts: ${reason}\n`);
+  process.exit(2);
+}
+
+function currentBranch(cwd: string): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Split a shell command line into simple commands (on ; && || | and newlines),
+ * then into words. Good enough for guarding; not a full shell parser.
+ */
+export function splitCommands(line: string): string[][] {
+  const commands: string[][] = [];
+  let words: string[] = [];
+  let word = '';
+  let quote: string | null = null;
+  const pushWord = (): void => {
+    if (word !== '') words.push(word);
+    word = '';
+  };
+  const pushCmd = (): void => {
+    pushWord();
+    if (words.length) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"' && i + 1 < line.length) word += line[++i];
+      else word += c;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '\\' && i + 1 < line.length) word += line[++i];
+    else if (c === ' ' || c === '\t') pushWord();
+    else if (c === ';' || c === '\n' || c === '|' || c === '&' || c === '(' || c === ')') pushCmd();
+    else word += c;
+  }
+  pushCmd();
+  // Drop leading env assignments and wrappers (sudo, env, command, time, xargs).
+  const wrappers = ['sudo', 'env', 'command', 'time', 'nohup', 'xargs'];
+  return commands.map((w) => {
+    let i = 0;
+    while (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]) || wrappers.includes(w[i]))) i++;
+    return w.slice(i);
+  });
+}
+
+function gitSubcommand(words: string[]): { sub: string | undefined; args: string[]; cwd: string | null } {
+  // git [-C dir] [-c k=v] [--no-pager] <sub> ...
+  let i = 1;
+  let cwd: string | null = null;
+  while (i < words.length && words[i].startsWith('-')) {
+    if (words[i] === '-C') cwd = words[i + 1];
+    if (words[i] === '-C' || words[i] === '-c') i += 2;
+    else i += 1;
+  }
+  return { sub: words[i], args: words.slice(i + 1), cwd };
+}
+
+function checkGitPush(args: string[], cwd: string): void {
+  const force = args.some(
+    (a) =>
+      a === '--force' ||
+      a === '-f' ||
+      a.startsWith('--force-with-lease') ||
+      a === '--force-if-includes' ||
+      a === '--mirror' ||
+      (/^-[a-zA-Z]*f/.test(a) && !a.startsWith('--')),
+  );
+  const positional = args.filter((a) => !a.startsWith('-'));
+  const refspecs = positional.slice(1);
+  if (force || refspecs.some((r) => r.startsWith('+'))) block('force-push is not allowed. Push a new commit instead.');
+  if (args.includes('--all') || args.includes('--delete') || args.includes('-d')) block('git push --all/--delete is not allowed.');
+  for (const r of refspecs) {
+    let dst = (r.includes(':') ? (r.split(':').pop() ?? '') : r).replace(/^refs\/heads\//, '');
+    if (dst === 'HEAD' || dst === '@') dst = currentBranch(cwd);
+    if (r.startsWith(':')) block('deleting remote branches is not allowed.');
+    if (PROTECTED_BRANCHES.includes(dst)) block(`pushing to ${dst} is not allowed. Push your branch and open a PR.`);
+  }
+  if (refspecs.length === 0) {
+    const branch = currentBranch(cwd);
+    if (PROTECTED_BRANCHES.includes(branch) || branch === 'HEAD') {
+      block(`you are on ${branch}; a bare git push would update it. Work on your ticket branch.`);
+    }
+  }
+}
+
+function isInside(p: string, root: string): boolean {
+  const rel = path.relative(root, p);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function checkRm(args: string[], root: string, cwd: string): void {
+  const flags = args.filter((a) => a.startsWith('-')).join('');
+  if (!/r|R|recursive/.test(flags)) return;
+  for (const target of args.filter((a) => !a.startsWith('-'))) {
+    if (/^[~$]/.test(target) || (target.includes('*') && path.isAbsolute(target))) {
+      block(`rm -r on '${target}' is not allowed.`);
+    }
+    const abs = path.resolve(cwd, target);
+    if (!isInside(abs, root) || abs === root) block(`rm -r outside (or of) the worktree is not allowed: ${target}`);
+    if (abs === path.join(root, '.git') || abs.startsWith(path.join(root, '.git') + path.sep)) block('removing .git is not allowed.');
+  }
+}
+
+function checkDocker(words: string[]): void {
+  const args = words.slice(1);
+  if (['system', 'volume', 'network', 'image', 'container', 'builder'].includes(args[0]) && ['prune', 'rm'].includes(args[1])) {
+    block(`docker ${args[0]} ${args[1]} can delete other projects' data. Use make down / make nuke for this worktree.`);
+  }
+  if (['rm', 'rmi', 'kill', 'stop'].includes(args[0])) block(`docker ${args[0]} is not allowed; use make down / make nuke for this worktree.`);
+  const isCompose = args[0] === 'compose' || words[0] === 'docker-compose';
+  if (isCompose) {
+    if (args.some((a) => a === '-p' || a === '--project-name' || a.startsWith('--project-name='))) {
+      block('docker compose -p targets another compose project. Use the make targets (make up/down/ps/logs) for this worktree.');
+    }
+    block("run compose through make (make up, make down, make ps, make logs) so it targets this worktree's project and ports.");
+  }
+}
+
+function checkBash(command: string, { root, cwd, agentType }: BashContext): void {
+  const readOnlyAgent = READ_ONLY_AGENTS.has(agentType);
+  for (const words of splitCommands(command)) {
+    if (!words.length) continue;
+    const [cmd] = words;
+    if (cmd === 'git') {
+      const { sub, args, cwd: gitCwd } = gitSubcommand(words);
+      if (sub === 'push') checkGitPush(args, gitCwd ? path.resolve(cwd, gitCwd) : cwd);
+      if (sub === 'worktree' && args[0] === 'remove') block('use make wt-clean T=<ID> to remove worktrees.');
+      if (sub === 'clean' && args.some((a) => /x/.test(a) && a.startsWith('-'))) {
+        block('git clean -x would delete ignored files such as node_modules and .factory state.');
+      }
+      const readOnlyGit = ['status', 'diff', 'log', 'show', 'blame', 'rev-parse', 'merge-base', 'ls-files', 'grep', 'branch'];
+      if (readOnlyAgent && !readOnlyGit.includes(sub ?? '')) block(`the ${agentType} agent is read-only; git ${sub} is not allowed.`);
+    } else if (cmd === 'gh') {
+      if (words[1] === 'pr' && words[2] === 'merge') block('agents never merge PRs. A human merges.');
+      if (words[1] === 'api' && words.some((w) => /\/merge(\b|$)/.test(w))) block('agents never merge PRs. A human merges.');
+      if (words[1] === 'repo' && ['delete', 'archive', 'rename'].includes(words[2])) block(`gh repo ${words[2]} is not allowed.`);
+      if (readOnlyAgent && !['view', 'list', 'diff', 'checks', 'status'].includes(words[2])) {
+        block(`the ${agentType} agent is read-only; gh ${words.slice(1, 3).join(' ')} is not allowed.`);
+      }
+    } else if (cmd === 'rm') {
+      checkRm(words.slice(1), root, cwd);
+    } else if (cmd === 'docker' || cmd === 'docker-compose') {
+      checkDocker(words);
+    } else if (cmd === 'make') {
+      const targets = words.slice(1).filter((w) => !w.startsWith('-') && !w.includes('='));
+      if (targets.includes('deploy-prod')) block('production deploys need a human (production gate).');
+      if (targets.includes('budget-reset')) block("only a human resets a ticket's budget / circuit breaker.");
+      if (readOnlyAgent) {
+        const allowed = new Set(['test', 'lint', 'typecheck', 'check', 'env', 'ps', 'help']);
+        const bad = targets.filter((t) => !allowed.has(t));
+        if (bad.length) block(`the ${agentType} agent is read-only; make ${bad.join(' ')} is not allowed.`);
+      }
+    } else if (readOnlyAgent) {
+      const readOnly = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'echo', 'pwd', 'jq', 'sort', 'uniq', 'diff', 'node', 'pnpm'];
+      if (!readOnly.includes(cmd)) block(`the ${agentType} agent is read-only; '${cmd}' is not allowed.`);
+      if (cmd === 'node' && !(words[1] ?? '').startsWith('scripts/factory/')) block(`the ${agentType} agent may only run node scripts/factory/*.`);
+      if (cmd === 'pnpm' && !['nx', 'exec', 'list', 'why'].includes(words[1])) block(`the ${agentType} agent is read-only; pnpm ${words[1]} is not allowed.`);
+      if (cmd === 'find' && words.some((w) => ['-delete', '-exec', '-execdir', '-ok'].includes(w))) {
+        block('find with -delete/-exec is not allowed for read-only agents.');
+      }
+    }
+    if (words.some((w) => /with-env\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick'))) {
+      block('starting Claude with the tracker credentials (make claude / make pick / with-env.sh) is for humans; it could expose the keys.');
+    }
+    const runsBudgetScript = cmd === 'node' && BUDGET_SCRIPT.test(words[1] ?? '');
+    if (runsBudgetScript && words[2] === 'reset') block("only a human resets a ticket's budget / circuit breaker.");
+    if (words.some((w) => /\.factory\/(budget|stop-hook)\b/.test(w)) && !runsBudgetScript) {
+      if (!['cat', 'ls', 'head', 'tail', 'jq'].includes(cmd)) block('budget and circuit-breaker state is managed only by scripts/factory/budget.ts.');
+    }
+    if (/^(curl|wget)$/.test(cmd) && words.some((w) => /\.env\b/.test(w))) block('sending .env files anywhere is not allowed.');
+    if (['cat', 'head', 'tail', 'less', 'more', 'source', '.', 'cp', 'grep'].includes(cmd) && words.slice(1).some(isSecretEnvFile)) {
+      block('.env files hold real secrets and are never read by agents. Use .env.test for test values.');
+    }
+  }
+}
+
+function isSecretEnvFile(p: string): boolean {
+  const base = path.basename(p);
+  return base === '.env' || (base.startsWith('.env.') && !['.env.test', '.env.example'].includes(base));
+}
+
+/** Exits the process with code 2 when the call must be blocked; returns otherwise. */
+export function evaluate(input: HookInput, env: NodeJS.ProcessEnv = process.env): void {
+  const root = path.resolve(env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+  const cwd = path.resolve(input.cwd || root);
+  const agentType = input.agent_type ?? '';
+  const tool = input.tool_name ?? '';
+  const ti = input.tool_input ?? {};
+
+  if (tool === 'Bash') {
+    checkBash(String(ti.command ?? ''), { root, cwd, agentType });
+  } else if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
+    if (READ_ONLY_AGENTS.has(agentType)) block(`the ${agentType} agent is read-only.`);
+    const target = path.resolve(cwd, String(ti.file_path ?? ti.notebook_path ?? ''));
+    if (!isInside(target, root)) block(`editing files outside this worktree is not allowed: ${target}`);
+    if (isSecretEnvFile(target)) block('.env files are never written by agents.');
+    if (/[\\/]\.factory[\\/](budget|stop-hook)[\\/]/.test(target)) {
+      block('budget and circuit-breaker state is managed only by scripts/factory/budget.ts.');
+    }
+    if (target.startsWith(path.join(root, '.git') + path.sep)) block('editing .git internals is not allowed.');
+  } else if (tool === 'Read') {
+    if (isSecretEnvFile(String(ti.file_path ?? ''))) block('.env files hold real secrets and are never read by agents.');
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let data = '';
+  process.stdin.on('data', (c: Buffer) => (data += c.toString()));
+  process.stdin.on('end', () => {
+    let input: HookInput;
+    try {
+      input = JSON.parse(data || '{}') as HookInput;
+    } catch {
+      process.exit(0);
+    }
+    evaluate(input);
+    process.exit(0);
+  });
+}
