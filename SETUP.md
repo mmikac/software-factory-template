@@ -1,6 +1,6 @@
 # SETUP
 
-One-time setup for a new project created from this template (Phase 1: Linear, `/pick` by hand). Design: `docs/factory/SPEC.md`.
+One-time setup for a project using this factory (Phase 1: Linear, `/pick` by hand). Design: `docs/factory/SPEC.md`.
 
 ## 1. Prerequisites (host)
 - Git, GNU Make, Docker with Compose v2 (Docker Desktop, OrbStack, or Docker Engine), ~6 GB free RAM for the services.
@@ -9,17 +9,33 @@ One-time setup for a new project created from this template (Phase 1: Linear, `/
 - Or use the devcontainer (section 6), which has all of these.
 
 ```bash
+nvm use          # Node 24 from .nvmrc (or install it another way)
 corepack enable
 make install
+make init        # configure the factory (section 2)
 make up          # Postgres, Valkey, Hasura, OpenSearch for this checkout
 make check ALL=1 # everything green before you start
 ```
 
-## 2. Make the template yours
-- [ ] Rename the workspace package in `package.json` (`@factory/source`) and `apps/api/package.json` (`@factory/api`) if you like. The rest has no project-specific names.
-- [ ] `factory.config.yaml` → `linear.team`: your Linear team **key** (the prefix of issue ids, e.g. `ENG`).
-- [ ] Keep or delete the example `notes` module (`apps/api/src/app/notes/`, its migration and Hasura table metadata, the seed). It exists to show the conventions and to prove the integration test setup works.
-- [ ] Pick the app graph DB when you know it: uncomment Neo4j **or** Memgraph in `docker-compose.yml`.
+## 2. `make init`
+Answers the per-project questions and writes `factory.config.yaml`. Press Enter to accept a default; `make init ARGS="--defaults"` takes them all.
+
+| Question | Default |
+|---|---|
+| New project (this checkout) or install into an **existing** repo | new |
+| Tracker: `linear` or `jira` (Jira support arrives in Phase 3: the config is written, `/pick` waits) | linear |
+| Linear team key (prefix of issue ids, e.g. `ENG`), or Jira site + project key | ENG |
+| App graph DB: `none`, `neo4j`, `memgraph` (uncommented in `docker-compose.yml`) | none |
+| Backlog tickets refine-only, code only in the active sprint/cycle | yes |
+| Tickets in parallel (Phase 2 dispatcher) | 2 |
+| Budgets: tokens per ticket, turns per step, fix rounds before the circuit breaker | 2M, 60, 3 |
+| Coverage on changed code (Phase 3) | 80% |
+| Branch prefix for ticket branches | `claude/` |
+| Remove the example `notes` module (new project only) | no |
+
+**New project:** updates this checkout and creates `.env` from `.env.example`. You may also rename the packages in `package.json` (`@factory/source`) and `apps/api/package.json` (`@factory/api`).
+
+**Existing repo:** run `make init` here in the template, choose `existing` and give the repo's path. It copies the agents, skills, commands, hooks, scripts, Makefile, devcontainer, `hasura/` skeleton and docs into it, merges `.mcp.json` and `.gitignore`, and imports the factory rules from your `CLAUDE.md` (`@CLAUDE.factory.md`). It never overwrites your files: where one exists (Makefile, compose, settings, devcontainer…) the factory version is written next to it (`factory.mk`, `docker-compose.factory.yml`, …) and the summary says what to merge. It assumes the spec's stack (Nx + pnpm, NestJS, Hasura); if it finds no `nx.json` it tells you which Makefile targets to adapt. Then run `pnpm add -D -w yaml typescript @types/node` there.
 
 ## 3. Linear
 ### 3.1 Workflow statuses
@@ -71,16 +87,17 @@ All acceptance criteria pass in QA, docs are updated, and the PR is merged.
 Good factory tickets are small (one PR), with observable acceptance criteria.
 
 ## 4. MCP and auth
-### 4.1 Linear MCP (agents)
-`.mcp.json` registers Linear's hosted MCP server (`https://mcp.linear.app/mcp`). In the repo:
-```bash
-claude
-# then, inside Claude Code:
-/mcp            # select "linear" → Authenticate (OAuth in the browser)
-```
-Approve the project MCP server when Claude Code asks. Check the tool names with `/mcp`: `.claude/settings.json` pre-allows `mcp__linear__list_issues`, `get_issue`, `list_comments`, `create_comment`, `update_issue`, `create_issue`, `list_issue_statuses`, `list_issue_labels`, `list_cycles`, `list_teams`, `get_team`. If Linear renames a tool, update `settings.json` and the `tools:` lines in `.claude/agents/*.md`.
+### 4.1 Linear API key (agents, headless runs, dispatcher)
+The factory signs in to Linear with one **personal API key**, the same way everywhere (no browser sign-in):
+1. Linear → *Settings → Security & access → Personal API keys* → create a key.
+2. Put it in `.env` (gitignored; `make init` creates it): `LINEAR_API_KEY=lin_api_...`
+3. Start Claude Code with **`make claude`** (interactive) or **`make pick T=<ID>`** (headless). Both export only the tracker keys from `.env`; plain `claude` works too if `LINEAR_API_KEY` is already in your shell environment. The devcontainer passes `LINEAR_API_KEY` in from the host's environment.
 
-*Phase 2:* the dispatcher calls Linear's GraphQL API directly with `LINEAR_API_KEY` (in your gitignored `.env`); graphify gets its own MCP entry.
+`.mcp.json` sends it to Linear's hosted MCP server (`https://mcp.linear.app/mcp`) as a Bearer token. Approve the project MCP server when Claude Code asks, then check with `/mcp` that `linear` is connected. Everything the factory does in Linear shows up as you. Agents can't run `make claude`, `make pick` or the loader script (the guard blocks them), so they can't print the key.
+
+Check the tool names with `/mcp`: `.claude/settings.json` pre-allows `mcp__linear__list_issues`, `get_issue`, `list_comments`, `create_comment`, `update_issue`, `create_issue`, `list_issue_statuses`, `list_issue_labels`, `list_cycles`, `list_teams`, `get_team`. If Linear renames a tool, update `settings.json` and the `tools:` lines in `.claude/agents/*.md`.
+
+*Phase 2:* the dispatcher calls Linear's GraphQL API with the same `LINEAR_API_KEY`; graphify gets its own MCP entry. *Phase 3:* Jira uses `JIRA_EMAIL` + `JIRA_API_TOKEN` the same way.
 
 ### 4.2 GitHub CLI
 ```bash
@@ -100,11 +117,12 @@ The local guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and forc
 
 ## 6. Sandbox (devcontainer)
 `.devcontainer/` is Anthropic's reference Claude Code devcontainer with its default-deny firewall, extended for this stack:
-- allowed: npm, PyPI, GitHub, Anthropic API, Linear API + MCP, VS Code marketplace, and the host's Docker services (`host.docker.internal`). Add project hosts to `.devcontainer/firewall-extra-domains.txt`.
-- Node 24, pnpm (corepack), make, gh, Claude Code.
-- **Docker-outside-of-Docker:** `make up` inside the container starts the services on your host's Docker. The workspace and `<repo>.worktrees` are mounted at their host paths so compose bind mounts and worktree paths resolve. **Access to the Docker socket is root-equivalent on the host**: an agent that can run arbitrary `docker` commands can escape the sandbox. The guard hook blocks raw `docker`/`docker compose` (only `make` targets), but treat this as defence in depth, not a boundary. If you need a hard boundary, remove the `docker-outside-of-docker` feature and run `make up` on the host instead (services are still reachable through `host.docker.internal`).
+- allowed: npm, PyPI, GitHub, Anthropic API, Linear API + MCP, VS Code marketplace, and the host's services (`host.docker.internal`). Add project hosts to `.devcontainer/firewall-extra-domains.txt`.
+- Node 24, pnpm (corepack), make, gh, the Hasura CLI, Claude Code.
+- **Hard sandbox: no Docker inside.** Agents can't start, stop or touch containers. You start services **on the host**: `make up` in the checkout, and in each ticket worktree before its coding step. Inside the sandbox `make up/down/ps/logs` only tell you to run them on the host, and `make check` verifies the worktree's services answer (on `host.docker.internal`) instead of starting them. `make hasura-check` uses the container's Hasura CLI against the host's Hasura.
+- The checkout and `<repo>.worktrees` are mounted at their host paths, so worktree paths are the same inside and outside.
 
-Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (`claude -p`, Phase 2 dispatcher) must run inside it. Create worktrees (`make wt`) from the same environment you use them in.
+Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (`make pick`, Phase 2 dispatcher) must run inside it.
 
 ## 7. How the safeguards fit together
 | Safeguard | Where |
@@ -112,6 +130,8 @@ Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .
 | Stop hook: `make check` must pass (exit 2), gives up after `max_fix_rounds` consecutive blocks | `.claude/hooks/stop-check.sh` |
 | PreToolUse guard: no push to `main`, no force-push, no merge, no prod deploy, no edits/rm outside the worktree, no raw compose, no `.env`, read-only roles stay read-only | `.claude/hooks/guard.ts` |
 | Permission allowlist: make, git, gh (no merge), nx, pnpm, budget helper, Linear tools; everything else asks | `.claude/settings.json` |
+| Hard sandbox: no Docker in the devcontainer; firewall allowlist | `.devcontainer/` |
+| Agent and model usage logged for the dashboard (never blocks) | `.claude/hooks/agent-log.ts`, `scripts/factory/budget.ts` |
 | Budget + circuit breaker per ticket (turns, tokens, fix rounds) | `scripts/factory/budget.ts`, `make pick`, `/pick` |
 | Isolated env per worktree (compose project + port offset) | `make wt`, `scripts/worktree/` |
 | Hook self-tests | `make test-hooks` (runs inside `make check`) |
@@ -119,16 +139,16 @@ Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .
 Unblocking a ticket after the breaker fired: fix or clarify the ticket, remove `claude-blocked`, then `make budget-reset T=<ID>` (agents can't run this).
 
 ## 8. First-run checklist
-- [ ] `make install && make up && make check ALL=1` is green (on the host or in the devcontainer)
+- [ ] `make install && make init && make up && make check ALL=1` is green (on the host)
 - [ ] `make env` shows the expected ports; `curl localhost:8080/healthz` says OK
-- [ ] Linear statuses, labels and the ticket template exist (section 3); `linear.team` set
-- [ ] `/mcp` shows `linear` connected; `gh auth status` OK
+- [ ] Linear statuses, labels and the ticket template exist (section 3)
+- [ ] `LINEAR_API_KEY` in `.env`; `make claude` → `/mcp` shows `linear` connected; `gh auth status` OK
 - [ ] Branch protection on `main` (section 5)
 - [ ] `make wt T=ENG-1 && make wt-clean T=ENG-1` works (use your team key)
 - [ ] Create a **small real ticket** from the template with the `claude` label in the active cycle, then:
-  1. `/pick <ID>` (or `make pick T=<ID>`) → triage + advisor questions → ticket in `Needs input`
+  1. `make claude` → `/pick <ID>` (or `make pick T=<ID>`) → triage + advisor questions → ticket in `Needs input`
   2. answer in the ticket comments → `/pick <ID>` → plan + test cases → `Plan review`
   3. review the plan; move it to `Ready for dev`
-  4. `/pick <ID>` → creates the worktree and tells you to continue there → `cd <worktree> && claude "/pick <ID>"` (or `make pick T=<ID>`) → tests first, code, `make check`, review, PR → `In review`
+  4. `/pick <ID>` → creates the worktree and tells you to continue there → on the host: `cd <worktree> && make up`, then `make claude` → `/pick <ID>` (or `make pick T=<ID>`) → tests first, code, `make check`, review, PR → `In review`
   5. review and merge the PR → `Done`; `make wt-clean T=<ID>`
 - [ ] Phase 1 is done when that ticket went Todo → Needs input → Plan review → Ready for dev → PR → merged, with tests written first and `make check` enforced by the hook (spec section 18).

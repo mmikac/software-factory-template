@@ -39,6 +39,16 @@ export interface RunEntry {
   result?: string;
   costUsd?: number | null;
   reason?: string | null;
+  /** Per-model usage for the dashboard: model id -> tokens and cost. */
+  models?: Record<string, ModelUsage>;
+}
+
+export interface ModelUsage {
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  costUsd: number | null;
 }
 
 export interface TicketBudget {
@@ -76,6 +86,11 @@ interface ClaudeResult {
   is_error?: boolean;
   num_turns?: number;
   total_cost_usd?: number;
+  /** Per-model breakdown, keyed by model id (also covers subagents on other models). */
+  modelUsage?: Record<
+    string,
+    { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number; costUSD?: number }
+  >;
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
@@ -209,6 +224,7 @@ export function run(argv: string[], { store, limits, now = () => new Date().toIS
       let turns = Number(str(flags.turns) ?? 0);
       let result = str(flags.result) ?? 'unknown';
       let costUsd: number | null = null;
+      let models: Record<string, ModelUsage> | undefined;
       if (cmd === 'record-json') {
         const src = rest[1];
         if (!src) throw new UsageError('record-json needs the path of a `claude -p --output-format json` result');
@@ -219,12 +235,26 @@ export function run(argv: string[], { store, limits, now = () => new Date().toIS
         turns = j.num_turns ?? 0;
         result = j.subtype ?? (j.is_error ? 'error' : 'success');
         costUsd = j.total_cost_usd ?? null;
+        if (j.modelUsage) {
+          models = Object.fromEntries(
+            Object.entries(j.modelUsage).map(([model, m]) => [
+              model,
+              {
+                input: m.inputTokens ?? 0,
+                output: m.outputTokens ?? 0,
+                cacheWrite: m.cacheCreationInputTokens ?? 0,
+                cacheRead: m.cacheReadInputTokens ?? 0,
+                costUsd: m.costUSD ?? null,
+              },
+            ]),
+          );
+        }
       }
       if (!Number.isFinite(tokens) || tokens < 0) throw new UsageError('--tokens must be a non-negative number');
       const s = store.read(id);
       s.tokens += tokens;
       s.turns += turns;
-      const entry: RunEntry = { at: now(), step: str(flags.step) ?? 'unknown', tokens, turns, result, costUsd };
+      const entry: RunEntry = { at: now(), step: str(flags.step) ?? 'unknown', tokens, turns, result, costUsd, ...(models && { models }) };
       s.runs.push(entry);
       if (s.tokens > limits.maxTokensPerTicket) trip(s, `token budget exceeded (${s.tokens} > ${limits.maxTokensPerTicket})`);
       if (result === 'error_max_turns') trip(s, `step '${entry.step}' hit max turns (${limits.maxTurnsPerStep})`);

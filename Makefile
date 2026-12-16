@@ -54,13 +54,16 @@ endif
 
 COMPOSE := docker compose
 
-.PHONY: help install env up services down nuke ps logs \
+.PHONY: help init install env up services down nuke ps logs \
   test test-int test-hooks lint typecheck hasura-check hasura hasura-seed check \
-  wt wt-clean pick budget budget-reset \
-  e2e security docs factory-start factory-stop mutation release deploy-staging deploy-prod rollback
+  wt wt-clean claude pick budget budget-reset \
+  e2e security docs factory-start factory-stop dashboard mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+
+init: ## Configure the factory for a project (tracker, graph DB, budgets, ...); ARGS="--defaults" to skip questions
+	@node scripts/factory/init.ts $(ARGS)
 
 install: ## Install dependencies (pnpm, frozen lockfile)
 	pnpm install --frozen-lockfile
@@ -77,26 +80,39 @@ env: ## Print this worktree's service URLs and ports
 	@echo "NX_BASE=$(NX_BASE)"
 
 # ---- Local services (this worktree's compose project only) -----------------
-up: ## Start local services and wait until healthy
-	@command -v docker >/dev/null || { echo "docker not found: install Docker or use the devcontainer"; exit 1; }
+# Hard sandbox: inside the devcontainer (DEVCONTAINER=true) there is no Docker.
+# Services are started on the host with `make up`; checks only verify they answer.
+ifeq ($(DEVCONTAINER),true)
+define host_only
+	@echo "'make $@' runs on the host, not in the sandbox: cd \"$(CURDIR)\" && make $@"; exit 1
+endef
+up down nuke ps logs:
+	$(host_only)
+
+services:
+	@scripts/check/services-ready.sh
+else
+up: ## Start local services and wait until healthy (host only)
+	@command -v docker >/dev/null || { echo "docker not found: install Docker (Desktop) on this machine"; exit 1; }
 	$(COMPOSE) up -d --wait
 
 # Quiet variant used by checks: only prints when something goes wrong.
 services:
-	@command -v docker >/dev/null || { echo "docker not found: integration checks need Docker (or the devcontainer)"; exit 1; }
+	@command -v docker >/dev/null || { echo "docker not found: integration checks need Docker"; exit 1; }
 	@out="$$($(COMPOSE) up -d --wait --quiet-pull 2>&1)" || { echo "$$out"; echo "services failed to start (make logs)"; exit 1; }
 
-down: ## Stop local services (keeps data)
+down: ## Stop local services, keep data (host only)
 	$(COMPOSE) down --remove-orphans
 
-nuke: ## Stop local services and delete their volumes
+nuke: ## Stop local services and delete their volumes (host only)
 	$(COMPOSE) down -v --remove-orphans
 
-ps: ## Show local services
+ps: ## Show local services (host only)
 	$(COMPOSE) ps
 
-logs: ## Tail service logs (S=<service> for one)
+logs: ## Tail service logs, S=<service> for one (host only)
 	$(COMPOSE) logs -f --tail=100 $(S)
+endif
 
 # ---- Checks ----------------------------------------------------------------
 lint: ## Lint (nx affected)
@@ -125,8 +141,16 @@ hasura-check: ## Hasura migrations apply cleanly, metadata consistent, nothing p
 	  echo "hasura-check: no changes under hasura/ since $(NX_BASE), skipped (ALL=1 to force)"; \
 	fi
 
+# Hasura CLI: a local `hasura` binary if installed (the devcontainer has one),
+# otherwise the one inside this worktree's hasura container.
+ifneq ($(shell command -v hasura 2>/dev/null),)
+HASURA_CLI = hasura --project hasura --endpoint $(HASURA_URL) --admin-secret $(HASURA_ADMIN_SECRET) --skip-update-check
+else
 HASURA_CLI = $(COMPOSE) exec -T hasura hasura-cli --project /hasura-project --endpoint http://localhost:8080 \
-  --admin-secret "$(HASURA_ADMIN_SECRET)" --skip-update-check
+  --admin-secret $(HASURA_ADMIN_SECRET) --skip-update-check
+endif
+export HASURA_CLI
+export HASURA_GRAPHQL_ENABLE_TELEMETRY := false
 
 hasura: ## Hasura CLI against this worktree: make hasura ARGS="migrate status --database-name default"
 	$(HASURA_CLI) $(ARGS)
@@ -136,7 +160,7 @@ hasura-seed: ## Apply hasura/seeds to this worktree's database (dev only)
 
 test-hooks: ## Type-check + self-test the Claude Code hooks (guard, Stop hook) and factory helpers
 	@pnpm exec tsc -p tsconfig.scripts.json
-	@node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/budget.test.ts
+	@node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/budget.test.ts scripts/factory/init.test.ts
 
 check: ## Everything that applies to the change. The Stop hook runs this.
 	@echo "== check (base $(NX_BASE)$(if $(ALL), ALL,)) =="
@@ -160,6 +184,9 @@ wt-clean: ## Remove a worktree and its services: make wt-clean T=<TICKET-ID> [FO
 	scripts/worktree/clean.sh "$(T)"
 
 # ---- Factory -------------------------------------------------------------------
+claude: ## Start Claude Code here with the tracker keys from .env (LINEAR_API_KEY)
+	scripts/factory/with-env.sh claude
+
 pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID>
 	@test -n "$(T)" || { echo "usage: make pick T=<TICKET-ID>"; exit 2; }
 	scripts/factory/pick.sh "$(T)"
@@ -185,6 +212,8 @@ docs: ## [Phase 2] Build Docusaurus
 factory-start: ## [Phase 2] Start the dispatcher
 	$(call todo,Phase 2)
 factory-stop: ## [Phase 2] Stop the dispatcher
+	$(call todo,Phase 2)
+dashboard: ## [Phase 2 minimal, Phase 3 full] Factory dashboard on localhost
 	$(call todo,Phase 2)
 mutation: ## [Phase 3] StrykerJS on changed files
 	$(call todo,Phase 3)

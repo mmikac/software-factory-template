@@ -1,8 +1,9 @@
 # Software factory configuration (docs/factory/SPEC.md section 15).
+# Written by `make init`; edit by hand afterwards if you like.
 # Phase 1 uses: tracker=linear, linear.*, scope, labels, statuses, budgets.
 # Everything marked (Phase N) is read by code that is not built yet.
 
-tracker: linear            # linear | jira (jira: Phase 3)
+tracker: linear            # linear | jira (Jira support: Phase 3)
 
 linear:
   team: ENG                # your Linear team KEY (the prefix of issue ids, e.g. ENG-123)
@@ -13,11 +14,17 @@ jira:                      # (Phase 3)
 
 scope:
   include: [active_sprint, backlog]   # Linear: active cycle + backlog-type states
-  code_only_in_active_sprint: true    # open question; default true (backlog = refine only)
+  code_only_in_active_sprint: true    # true: backlog tickets are refined only; code only in the active sprint/cycle
 
 label: claude              # eligible for the factory
 lock_label: claude-working # set on pickup, removed at the end
 blocked_label: claude-blocked  # circuit breaker fired; needs a human
+
+app:
+  graph_db: none           # none | neo4j | memgraph (make init enables it in docker-compose.yml)
+
+git:
+  branch_prefix: claude/   # ticket branches are <prefix><ticket-id>, e.g. claude/eng-123
 
 # Factory status -> tracker status name. Create these in Linear (SETUP.md).
 statuses:
@@ -32,7 +39,7 @@ statuses:
 
 dispatcher:                # (Phase 2)
   poll_seconds: 120
-  max_concurrency: 2       # open question
+  max_concurrency: 2       # tickets in parallel
 
 # Enforced by scripts/factory/budget.ts (which /pick calls) and the Stop hook.
 budgets:
@@ -41,7 +48,7 @@ budgets:
   max_fix_rounds: 3               # then: claude-blocked + Needs input + summary
 
 quality:
-  min_changed_coverage: 80   # open question (Phase 3)
+  min_changed_coverage: 80   # % on changed code (Phase 3)
   mutation_testing: false    # (Phase 3)
 
 review_routing:              # (Phase 2) which extra reviewers run, by changed paths

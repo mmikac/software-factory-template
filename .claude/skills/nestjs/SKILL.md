@@ -33,7 +33,7 @@ Register the module in `app.module.ts`. Shared code used by several apps goes in
 
 ## Testing
 - **Unit (`make test`):** `Test.createTestingModule` with the class under test and `useValue` mocks for its dependencies. Mock the repository in service tests; mock the service in controller tests. Name tests after the plan's test case ids: `it('AC1-T1 rejects an empty title', ...)`.
-- **Integration (`make test-int`):** `*.int-spec.ts`, full `AppModule` + `configureApp()` + `supertest`, against this worktree's Postgres/Hasura/Valkey/OpenSearch (`make up`). Create data with a unique per-run tag and delete only what you created in `afterAll`. See `notes.int-spec.ts`.
+- **Integration (`make test-int`):** `*.int-spec.ts`, full `AppModule` + `configureApp()` + `supertest`, against this worktree's Postgres/Hasura/Valkey/OpenSearch (a human starts them with `make up` on the host). Create data with a unique per-run tag and delete only what you created in `afterAll`. See `notes.int-spec.ts` (if the example module was kept).
 - New integration test files are picked up automatically by `apps/api/jest.int.config.cts`.
 
 ## Commands

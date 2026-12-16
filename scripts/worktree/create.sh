@@ -12,7 +12,8 @@ validate_id "$id"
 id_slug="$(slug "$id")"
 root="$(wt_root)"
 path="$root/$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]')"
-branch="${WT_BRANCH_PREFIX:-claude/}${id_slug}"
+prefix="${WT_BRANCH_PREFIX:-$(cd "$(main_root)" && node scripts/factory/config.ts get git.branch_prefix 2>/dev/null || echo claude/)}"
+branch="${prefix}${id_slug}"
 project="$(repo_slug)-${id_slug}"
 
 if [[ -e "$path" ]]; then

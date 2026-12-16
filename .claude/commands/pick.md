@@ -51,12 +51,12 @@ Map Linear status names through `statuses` in the config.
 ### 4.2 Execute (steps 7–11)
 Execution must run **inside the ticket's worktree**, so every edit, test and compose project is isolated.
 1. Check where you are: `make env`. If `WT_ID` is not this ticket:
-   - `make wt T=<ID>` (idempotent), then tell the human to continue there:
-     `cd <path> && claude "/pick <ID>"` (interactive) or `make pick T=<ID>` (headless, budgeted).
+   - `make wt T=<ID>` (idempotent), then tell the human to continue there, on the host:
+     `cd <path> && make up`, then `make claude` → `/pick <ID>` (interactive) or `make pick T=<ID>` (headless, budgeted).
    - Release the lock (7) and stop. Do **not** edit files from outside the worktree.
 2. Migration gate: if the plan contains `⚠ DESTRUCTIVE MIGRATION`, a human comment approving it must exist (`list_comments`). If not, comment asking for approval, set `needs_input`, go to 7.
 3. Set status `in_progress`.
-4. `make up`.
+4. Check the services answer: `make services`. If they don't, ask the human to run `make up` in this worktree on the host, release the lock (7) and stop. Never try to start containers yourself.
 5. Ask **coder** to implement: give it the ticket id, the **Plan** and **Test cases** sections verbatim, the acceptance criteria, and whether a destructive migration is approved.
 6. Run `make check` yourself.
    - Fails → `node scripts/factory/budget.ts fix-round <ID> --reason "<short cause>"`. Exit 3 → **Blocked** (6). Otherwise send the failure output to **coder** and repeat from 6.

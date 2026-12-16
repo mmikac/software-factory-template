@@ -50,8 +50,12 @@ const eslintConfig: Linter.Config[] = [
             "**/*.cjs",
             "**/*.mjs"
         ],
-        // Override or add rules here
-        rules: {}
+        // CLAUDE.md: no `any` without a reason (use an eslint-disable comment that says why),
+        // no dead code. Unused args/vars prefixed with _ are allowed.
+        rules: {
+            "@typescript-eslint/no-explicit-any": "error",
+            "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }]
+        }
     }
 ];
 

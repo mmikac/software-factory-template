@@ -6,9 +6,8 @@
 set -euo pipefail
 
 : "${HASURA_ADMIN_SECRET:?HASURA_ADMIN_SECRET not set (run via make)}"
-compose=(docker compose)
-cli=("${compose[@]}" exec -T hasura hasura-cli --project /hasura-project
-  --endpoint http://localhost:8080 --admin-secret "$HASURA_ADMIN_SECRET" --skip-update-check)
+# HASURA_CLI comes from the Makefile: a local `hasura` binary, or the one in the container.
+read -ra cli <<<"${HASURA_CLI:?HASURA_CLI not set (run via make)}"
 
 echo "hasura-check: applying migrations"
 "${cli[@]}" migrate apply --all-databases

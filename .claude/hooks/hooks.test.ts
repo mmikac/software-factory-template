@@ -1,7 +1,7 @@
 // Self-test for the Claude Code hooks. Run with `make test-hooks` (part of `make check`).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -60,6 +60,10 @@ const blocked = [
   'node scripts/factory/budget.ts reset ENG-1',
   'rm -f .factory/budget/ENG-1.json',
   'echo {} > .factory/budget/ENG-1.json',
+  'scripts/factory/with-env.sh env',
+  'bash scripts/factory/with-env.sh printenv LINEAR_API_KEY',
+  'make claude',
+  'make pick T=ENG-1',
 ];
 for (const command of blocked) {
   test(`blocks: ${command}`, () => {
@@ -155,4 +159,23 @@ test('stop hook blocks with exit 2 when make check fails, then gives up after ma
 
 test('repo root resolves for the real hooks', () => {
   assert.ok(root.length > 0);
+});
+
+// ---- Agent log hook (dashboard data) ------------------------------------------
+const agentLog = path.join(here, 'agent-log.ts');
+
+test('agent-log appends subagent events with the ticket, and never blocks', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-log-'));
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  mkdirSync(path.join(dir, '.factory'), { recursive: true });
+  writeFileSync(path.join(dir, '.factory', 'worktree.env'), 'WT_ID=ENG-7\n');
+  const send = (input: unknown) =>
+    spawnSync('node', [agentLog], { input: typeof input === 'string' ? input : JSON.stringify(input), env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, encoding: 'utf8' });
+  assert.equal(send({ hook_event_name: 'SubagentStart', agent_type: 'coder', agent_id: 'a1', session_id: 's1' }).status, 0);
+  assert.equal(send({ hook_event_name: 'SubagentStop', agent_type: 'coder', agent_id: 'a1', session_id: 's1', agent_transcript_path: '/t.jsonl' }).status, 0);
+  assert.equal(send('not json').status, 0, 'bad input still exits 0');
+  const lines = readFileSync(path.join(dir, '.factory', 'agents.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.equal(lines.length, 2);
+  assert.deepEqual([lines[0].event, lines[0].agent_type, lines[0].ticket], ['SubagentStart', 'coder', 'ENG-7']);
+  assert.equal(lines[1].transcript, '/t.jsonl');
 });

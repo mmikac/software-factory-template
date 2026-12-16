@@ -16,17 +16,19 @@ Everything below is **not built**. Phase 1 (spec section 18) is. Each item names
 | graphify (`graphifyy[mcp]`): MCP server in `.mcp.json`, git hook rebuilding the graph, CLAUDE.md "graph first" rule becomes real | `.devcontainer/Dockerfile` (commented), CLAUDE.md |
 | Docusaurus site in `/docs` (Getting started, Architecture, API, Runbooks, ADRs, Factory), `make docs` inside `make check` | `docs/README.md`, `make docs` |
 | Learning loop: rejected plans / requested changes become rules in CLAUDE.md or a skill, via PR | `/pick` |
+| Minimal factory dashboard (work by state, live runs, tokens), spec 14.1 | `tools/factory-dashboard/README.md`, `make dashboard` |
 | `.claude/agents/*` model drift check covers new agents | `scripts/factory/budget.test.ts` |
 
 ## Phase 3: scale
 | Item | Stub / place |
 |---|---|
 | 2+ tickets in parallel (`dispatcher.max_concurrency`) without collisions | worktree isolation exists (`make wt`); dispatcher concurrency is Phase 2/3 |
-| Jira adapter (`tracker: jira`) + Atlassian (Rovo) MCP server | `scripts/factory/tracker/adapter.ts`, `.mcp.json` |
+| Jira adapter (`tracker: jira`) + Atlassian (Rovo) MCP server, API-token auth (`JIRA_EMAIL`, `JIRA_API_TOKEN`); `make init` already writes the Jira config | `scripts/factory/tracker/adapter.ts`, `.mcp.json` |
 | StrykerJS mutation tests on changed files | `make mutation` |
 | Coverage threshold on changed code (`quality.min_changed_coverage`) | `make check` |
 | Nightly regression via the dispatcher; failures become tickets | dispatcher |
-| Metrics (`.factory/metrics.jsonl`, one line per run) + `make factory-report` weekly summary | `scripts/metrics/README.md` (budget.ts already appends usage lines) |
+| Metrics + `make factory-report` weekly summary | `scripts/metrics/README.md` (Phase 1 already writes `metrics.jsonl` with per-model usage and `agents.jsonl`) |
+| Full factory dashboard: model and agent utilisation, budgets, quality (spec 14.1) | `tools/factory-dashboard/README.md` |
 | Playwright (web), Maestro (mobile) when those apps exist | `apps/` |
 
 ## Phase 4: release

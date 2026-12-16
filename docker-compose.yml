@@ -82,12 +82,12 @@ services:
       retries: 60
 
   # ---------------------------------------------------------------------------
-  # App graph database: NOT DECIDED YET (spec section 2 / 19).
-  # Uncomment exactly one option, its volume below, and the matching *_PORT
-  # lines in scripts/worktree/env.sh. Both speak Bolt on 7687.
+  # App graph database: not decided per template (spec section 2 / 19).
+  # `make init` uncomments one option (and its volume). By hand: remove the
+  # leading "# " from every line between one option's markers. Both speak Bolt
+  # on 7687; ports are GRAPH_DB_BOLT_PORT / GRAPH_DB_HTTP_PORT from the Makefile.
   # ---------------------------------------------------------------------------
-  #
-  # Option A: Neo4j (Community)
+  # >>> graphdb:neo4j (Neo4j Community)
   # neo4j:
   #   image: neo4j:5-community
   #   environment:
@@ -102,8 +102,8 @@ services:
   #     test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
   #     interval: 5s
   #     retries: 60
-  #
-  # Option B: Memgraph (in-memory, Cypher + Bolt compatible)
+  # <<< graphdb:neo4j
+  # >>> graphdb:memgraph (Memgraph: in-memory, Cypher + Bolt compatible)
   # memgraph:
   #   image: memgraph/memgraph-mage:latest
   #   command: ["--log-level=WARNING", "--also-log-to-stderr"]
@@ -111,8 +111,11 @@ services:
   #     - "${GRAPH_DB_BOLT_PORT:-7687}:7687"
   #   volumes:
   #     - graphdb-data:/var/lib/memgraph
+  # <<< graphdb:memgraph
 
 volumes:
   postgres-data:
   opensearch-data:
+  # >>> graphdb:volume
   # graphdb-data:
+  # <<< graphdb:volume

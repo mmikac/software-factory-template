@@ -27,7 +27,7 @@ mkdir -p .factory/runs
 out=".factory/runs/${id}-$(date -u +%Y%m%dT%H%M%SZ).json"
 echo "pick: running /pick ${id} (max ${max_turns} turns) -> ${out}"
 set +e
-claude -p "/pick ${id}" \
+"$here/with-env.sh" claude -p "/pick ${id}" \
   --max-turns "$max_turns" \
   --output-format json \
   --permission-mode acceptEdits >"$out"

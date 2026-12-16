@@ -9,15 +9,8 @@
       "ZSH_IN_DOCKER_VERSION": "1.2.0"
     }
   },
-  // Docker-outside-of-Docker: `make up` starts sibling containers on the host's
-  // Docker. NOTE: access to the Docker socket is root-equivalent on the host.
-  // See SETUP.md ("Sandbox") before running agents unattended.
-  "features": {
-    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
-      "moby": false,
-      "dockerDashComposeVersion": "none"
-    }
-  },
+  // Hard sandbox: no Docker inside. Start services on the host with `make up`
+  // (in the same checkout or worktree); agents reach them via host.docker.internal.
   "runArgs": [
     "--cap-add=NET_ADMIN",
     "--cap-add=NET_RAW",
@@ -53,8 +46,8 @@
   },
   "remoteUser": "node",
   // Worktrees live next to the checkout (<repo>.worktrees, see scripts/worktree).
-  // Both are mounted at their HOST paths so that git worktree metadata and
-  // docker compose bind mounts (resolved by the host's Docker) stay valid.
+  // Both are mounted at their HOST paths, so git worktree paths are the same
+  // inside and outside the sandbox (you run `make up` for a worktree on the host).
   "initializeCommand": "mkdir -p \"${localWorkspaceFolder}.worktrees\"",
   "mounts": [
     "source=claude-code-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
@@ -66,6 +59,7 @@
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
     "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
     "SERVICES_HOST": "host.docker.internal",
+    "LINEAR_API_KEY": "${localEnv:LINEAR_API_KEY}",
     "NX_NO_CLOUD": "true"
   },
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind,consistency=delegated",

@@ -218,6 +218,9 @@ function checkBash(command: string, { root, cwd, agentType }: BashContext): void
         block('find with -delete/-exec is not allowed for read-only agents.');
       }
     }
+    if (words.some((w) => /with-env\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick'))) {
+      block('starting Claude with the tracker credentials (make claude / make pick / with-env.sh) is for humans; it could expose the keys.');
+    }
     const runsBudgetScript = cmd === 'node' && BUDGET_SCRIPT.test(words[1] ?? '');
     if (runsBudgetScript && words[2] === 'reset') block("only a human resets a ticket's budget / circuit breaker.");
     if (words.some((w) => /\.factory\/(budget|stop-hook)\b/.test(w)) && !runsBudgetScript) {

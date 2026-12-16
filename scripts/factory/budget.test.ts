@@ -48,6 +48,10 @@ test('record-json reads claude -p output and trips on max turns', () => {
       num_turns: 10,
       total_cost_usd: 0.5,
       usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 30, cache_read_input_tokens: 9999 },
+      modelUsage: {
+        'claude-sonnet-x': { inputTokens: 8, outputTokens: 15, cacheCreationInputTokens: 20, cacheReadInputTokens: 9000, costUSD: 0.4 },
+        'claude-haiku-x': { inputTokens: 2, outputTokens: 5, cacheCreationInputTokens: 10, cacheReadInputTokens: 999, costUSD: 0.1 },
+      },
     }),
   );
   const res = run(['record-json', 'ENG-1', file, '--step', 'execute'], ctx);
@@ -55,6 +59,9 @@ test('record-json reads claude -p output and trips on max turns', () => {
   const [state] = JSON.parse(run(['status', 'ENG-1'], ctx).out) as TicketBudget[];
   assert.equal(state.tokens, 60, 'cache reads are not counted');
   assert.equal(state.turns, 10);
+  const lastRun = state.runs.at(-1);
+  assert.deepEqual(Object.keys(lastRun?.models ?? {}).sort(), ['claude-haiku-x', 'claude-sonnet-x'], 'per-model usage kept for the dashboard');
+  assert.equal(lastRun?.models?.['claude-sonnet-x'].output, 15);
 });
 
 test('rejects malformed ticket ids', () => {
