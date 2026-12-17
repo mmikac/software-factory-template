@@ -16,3 +16,7 @@ test-output
 out-tsc/
 test-output/
 *.tsbuildinfo
+
+# personal Claude Code files (not shared)
+CLAUDE.local.md
+.claude/settings.local.json

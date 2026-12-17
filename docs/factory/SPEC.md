@@ -390,7 +390,7 @@ models:
 ## 17. CLAUDE.md must include
 
 - Repo layout and where things go
-- Conventions (naming, modules, error handling, migrations)
+- Conventions (naming, modules, error handling, migrations), kept in `.claude/rules/` (one file per topic, path-scoped) and linked from CLAUDE.md
 - **Done = `make check` passes and every acceptance criterion has a test**
 - Query graphify before opening files
 - Never push to `main`, never merge, never deploy to production

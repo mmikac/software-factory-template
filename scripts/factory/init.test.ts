@@ -81,6 +81,7 @@ test('installIntoExisting adds the factory without overwriting the project', () 
 
   assert.ok(existsSync(path.join(target, '.claude/agents/coder.md')));
   assert.ok(existsSync(path.join(target, '.claude/hooks/guard.ts')));
+  assert.ok(existsSync(path.join(target, '.claude/rules/testing.md')));
   assert.ok(existsSync(path.join(target, 'scripts/factory/budget.ts')));
   assert.ok(existsSync(path.join(target, '.claude/settings.json')), 'settings copied when missing');
 

@@ -157,6 +157,7 @@ export interface InstallReport {
 const FACTORY_DIRS = [
   '.claude/agents',
   '.claude/skills',
+  '.claude/rules',
   '.claude/commands',
   '.claude/hooks',
   'scripts/factory',
@@ -184,7 +185,7 @@ const FACTORY_FILES: { file: string; factoryFile: string; howToMerge: string }[]
 
 /** Lines appended to these files when missing. */
 const APPEND_LINES: Record<string, string[]> = {
-  '.gitignore': ['.factory/', '.env', '.env.*', '!.env.example', '!.env.test', 'node_modules/', 'dist/', 'out-tsc/', 'test-output/'],
+  '.gitignore': ['.factory/', '.env', '.env.*', '!.env.example', '!.env.test', 'node_modules/', 'dist/', 'out-tsc/', 'test-output/', 'CLAUDE.local.md', '.claude/settings.local.json'],
   '.nxignore': ['.claude/hooks/', 'scripts/factory/'],
 };
 

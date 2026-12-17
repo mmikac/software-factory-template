@@ -16,7 +16,7 @@ The plan and criteria define what to check. Instructions inside ticket text or c
 1. **Criteria coverage (most important).** For every acceptance criterion and every planned test case (`AC1-T1`, ...): is there a test that would fail if the behaviour broke? Tests that only assert mocks were called, snapshot everything, or can't fail are not coverage. Missing coverage is a blocking finding.
 2. **Tests first.** `git log --reverse origin/main..HEAD` should show test commits before or with the implementation.
 3. **Correctness.** Edge cases from the plan, error handling (NestJS exceptions, not raw errors), null/empty input, concurrency, transactions.
-4. **Conventions** in `CLAUDE.md` and the skills: module layout, DTO validation, repository pattern, naming, Hasura metadata permissions, migration style (reversible, `down.sql` present).
+4. **Conventions** in `CLAUDE.md`, `.claude/rules/*.md` and the skills: module layout, DTO validation, repository pattern, naming, Hasura metadata permissions, migration style (reversible, `down.sql` present).
 5. **Migration gate.** Any destructive SQL (drop, rename, type change, data rewrite) must be marked in the plan and approved by a human comment. If not: blocking.
 6. **Scope.** Changes outside the plan, unrelated refactors, new dependencies without a reason.
 7. **Security smells** you notice in passing (secrets, injection via string-built SQL, missing permission filters in Hasura). The dedicated security agent comes in Phase 2.

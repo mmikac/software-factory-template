@@ -30,7 +30,7 @@ hasura/                   config.yaml, metadata/, migrations/default/, seeds/def
 docker-compose.yml        Postgres, Valkey, Hasura, OpenSearch (graph DB commented out)
 Makefile                  the only entry point for checks and services
 factory.config.yaml       tracker, scope, labels, statuses, budgets, models
-.claude/                  agents/, skills/, commands/ (/pick), hooks/, settings.json
+.claude/                  agents/, skills/, rules/ (conventions), commands/ (/pick), hooks/, settings.json
 scripts/worktree/         make wt / make wt-clean
 scripts/factory/          init (make init), budget + circuit breaker (budget.ts), make pick (pick.sh)
 tools/factory-dashboard/  factory dashboard (Phase 2/3; stub)
@@ -51,14 +51,8 @@ docs/factory/SPEC.md      the factory design; docs/factory/TODO.md lists Phase 2
 | `node scripts/factory/budget.ts check|fix-round <ID>` | budget and circuit breaker (`/pick` calls it) |
 
 ## Conventions
-- **TypeScript:** strict. No `any` without a comment saying why. **No `.js`/`.mjs` files:** configs are `.ts` (or `.cts` where a tool needs CommonJS), and scripts run by Node directly (`.claude/hooks/`, `scripts/factory/`) are `.ts` using erasable syntax only (no enums, namespaces or parameter properties), type-checked by `tsconfig.scripts.json` in `make test-hooks`. Files kebab-case; classes PascalCase; DB columns snake_case, mapped to camelCase in repositories.
-- **Modules:** controller (HTTP only) → service (business rules) → repository (parameterised SQL only). DTOs with `class-validator` for every input. Example (unless `make init` removed it): `apps/api/src/app/notes/`.
-- **Errors:** services throw Nest HTTP exceptions (`NotFoundException`, `ConflictException`, ...). Never leak driver errors or stack traces to clients. Fail fast on missing config with a clear message.
-- **Database:** schema changes only through Hasura migrations (`hasura/migrations/default/<unix-ms>_<name>/{up,down}.sql`), always with a working `down.sql`. The app never creates or alters schema.
-- **Hasura:** metadata is code in `hasura/metadata/`; permissions are explicit (columns + row filter).
-- **Tests:** unit tests next to the code; integration tests `*.int-spec.ts` create uniquely tagged data and delete only what they created. Name tests after the plan's test case ids (`AC1-T1 ...`).
-- **Commits:** small, `type(<TICKET-ID>): summary` (`test`, `feat`, `fix`, `refactor`, `chore`, `docs`). Branch: `claude/<ticket-id>`.
-- **Dependencies:** add only what the plan needs, with `pnpm add` in the workspace root; say why in the PR.
+In `.claude/rules/`, one file per topic. They load when you work on matching files; read them all when planning or reviewing:
+`typescript.md` (strict TS, no `.js`), `api.md` (module layout, DTOs, errors), `database.md` (migrations, Hasura), `testing.md` (unit/integration, test ids), `git.md` (commits, branches, dependencies).
 
 ## Workflow (where you are in it)
 Todo → (triage) → Needs input (advisor questions) → Plan review (advisor plan + test cases) → **human approves** → Ready for dev → (coder in worktree, tests first) → `make check` → (reviewer) → PR → In review → **human merges** → Done. Details: `.claude/commands/pick.md`.
