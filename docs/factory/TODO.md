@@ -1,5 +1,7 @@
 # Factory TODO: Phases 2–4
 
+> **Being replanned.** The spec was rewritten for the hub design (factory as its own repo, projects linked; see `SPEC.md` section 20). This list still follows the old phase split and will be rewritten when the hub build starts.
+
 Everything below is **not built**. Phase 1 (spec section 18) is. Each item names the stub that marks its place in the repo. Search the repo for `TODO(Phase` to find them all.
 
 ## Phase 2: hands-off
