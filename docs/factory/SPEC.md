@@ -408,8 +408,8 @@ Linear only, `/pick` run by hand. Agents: triage, advisor, coder, reviewer. `mak
 **Done when:** a small real ticket goes Todo → Needs input → Plan review → Ready for dev → PR → merged, with tests written first and `make check` enforced by the hook.
 
 ### Phase 2: hands-off
-Dispatcher (launchd/systemd), qa / security / performance / docs agents, diff-based review routing, graphify, Docusaurus + `make docs`, `make e2e`, learning loop, minimal factory dashboard (14.1).
-**Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR.
+**Hub mode (20): the factory as its own repo linked to many boards and repos, repo profiles from a scout agent, stack packs.** Dispatcher (launchd/systemd), qa / security / performance / docs agents, diff-based review routing, graphify, Docusaurus + `make docs`, `make e2e`, learning loop, minimal factory dashboard (14.1).
+**Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR; and the hub criterion in 20 holds.
 
 ### Phase 3: scale
 Parallel worktrees with isolated envs, Jira adapter, StrykerJS mutation tests, coverage threshold, nightly regression, metrics + report, full factory dashboard (14.1).
@@ -436,6 +436,7 @@ Decided for the template (Phase 1 review):
 | Where the plan goes | Ticket description (Plan, Test cases sections) |
 | Plug into projects | `make init`: new project, or install into an existing repo (stack assumed: this spec's) |
 | Dashboard | Yes: data collected from Phase 1, minimal view Phase 2, full Phase 3 (14.1) |
+| Factory in each repo, or one hub for many repos? | Phase 1 installs into a repo; from Phase 2 the hub (20) is the main mode, in-repo stays supported |
 
 Per project, answered in `make init` (defaults in brackets): tracker [linear], team / project key, app graph DB [none; neo4j | memgraph], backlog tickets refine-only [yes], parallel tickets [2], budgets [2M tokens, 60 turns, 3 fix rounds], coverage on changed code [80%], branch prefix [`claude/`].
 
@@ -445,5 +446,67 @@ Still open:
 |---|---|
 | Should the dispatcher run on a timer, or only when started by hand? | Open (default: timer, Phase 2) |
 | Should ticket/decision history also go into the graph? | Open (default: tracker only) |
+| Hub: where repo profiles live (hub repo, or a `.factory.yaml` the project may opt to commit)? | Open (default: hub repo only) |
+| Hub: one hub per person, or one per team on a shared machine? | Open (default: per person, Phase 2) |
 | Where do staging and production run? | Open (needed for Phase 4) |
 | Release after every merge, or batch at sprint end? | Open (needed for Phase 4) |
+
+---
+
+## 20. Hub: one factory, many repos (Phase 2)
+
+Phase 1 installs the factory **into** a project repo (`make init`). From Phase 2 the factory is its own repo, the **hub**, that you point at your boards and repos. Nothing is committed into the projects. The in-repo mode stays for projects that want it.
+
+### 20.1 Projects registry
+`factory.config.yaml` gets a `projects:` list. Each entry links a board to repos:
+
+```yaml
+projects:
+  - name: shop
+    tracker: linear            # or jira
+    board: { team: ENG }       # Linear team (or project); Jira: { site, project, components? }
+    repos:
+      - { repo: org/shop-api, profile: profiles/shop-api.yaml, default: true }
+      - { repo: org/shop-web, profile: profiles/shop-web.yaml }
+    routing:                   # which repo a ticket is for
+      label_prefix: "repo:"    # label repo:shop-web wins
+      # else: the default repo, or triage decides from the ticket and code graph;
+      # if still unclear, the advisor asks in Needs input
+```
+
+`make add-project` replaces `make init` in the hub: it asks for the board and repos, writes the entry and runs the scan (20.2).
+
+### 20.2 Repo profiles (the scan)
+For each linked repo, a read-only **scout** agent (sonnet) reads the repo once and writes `profiles/<repo>.yaml` in the hub:
+
+| Field | Found from |
+|---|---|
+| Language, package manager, monorepo tool | lockfiles, `package.json`, `nx.json`, `pyproject.toml`, `go.mod`, … |
+| `setup`, `check`, `test`, `test_int`, `lint`, `typecheck` commands | Makefile, package scripts, CI config (`.github/workflows`) |
+| Services and how to start them per ticket | compose files, CI service containers |
+| Conventions | the repo's own `CLAUDE.md` / `AGENTS.md`, lint config, existing code |
+| Matching stack pack and skills | 20.4 |
+| Sensitive paths (migrations, auth, infra) | layout; feeds review routing |
+
+**The profile is a human gate:** it opens as a PR on the hub, and the repo is only used after you merge it. The `check` command in it is the quality gate for that repo (it replaces `make check`), so a wrong profile means a wrong gate. The scout re-runs when CI config or build files change and proposes the diff as a PR.
+
+### 20.3 Running a ticket
+1. The dispatcher (9) polls every project's board and routes each actionable ticket to a repo (20.1).
+2. It keeps a bare clone per repo in `~/.factory/repos/` and creates a worktree per ticket (`<workspace>/<project>/<ticket>`), on branch `<branch_prefix><ticket-id>`.
+3. It starts Claude Code in that worktree with the hub's agents, skills, commands, hooks and settings loaded from outside the repo (packaged as a Claude Code plugin, plus settings and MCP config passed in), and the profile's conventions added to the context. The repo's own `CLAUDE.md` is read as usual.
+4. The Stop hook runs the profile's `check`; the guard confines edits to the ticket worktree, as today.
+5. A ticket that spans repos gets one worktree and one PR per repo, linked to each other and to the ticket. Merge order is in the plan.
+
+### 20.4 Stack packs
+The stack-specific parts of this template (NestJS app, Hasura, compose, Makefile targets, skills nestjs/hasura/postgres-migrations/valkey/opensearch) become the first **stack pack**: a profile template plus skills that the scout applies when it recognises the stack, and a starter for new projects. Other stacks get their own packs later; without one, the scout's profile and generic skills are used.
+
+### 20.5 Services per ticket
+Projects' compose files usually have fixed ports. The hub generates a compose override per ticket (own project name, offset ports, the same idea as `make wt`) when the profile says the repo uses compose. If a repo can't be isolated that way, the profile sets `max_concurrency: 1` for it.
+
+### 20.6 Safeguards in hub mode
+- GitHub access through a **GitHub App installed only on the linked repos**, with contents + pull requests write and nothing else; tracker keys as today (5.1). One hub can reach many repos, so scope is kept narrow.
+- Branch protection on every linked repo (the same rules as SETUP §5); `add-project` checks it and warns.
+- The four human gates are unchanged, plus the profile PR (20.2).
+- Budgets and metrics are kept per project and per repo; the dashboard (14.1) groups by project.
+
+**Done when (part of Phase 2):** two linked repos, one of them not built from this template, each get a reviewed profile, and a ticket on each goes Todo → merged with nothing from the factory committed into either repo.

@@ -5,6 +5,13 @@ Everything below is **not built**. Phase 1 (spec section 18) is. Each item names
 ## Phase 2: hands-off
 | Item | Stub / place |
 |---|---|
+| **Hub mode** (spec 20): factory as its own repo; `projects:` registry linking boards to repos; `make add-project` | `factory.config.yaml`, spec 20.1 |
+| `scout` agent (sonnet, read-only): scans a linked repo into `profiles/<repo>.yaml`, opened as a PR on the hub | add `.claude/agents/scout.md`; spec 20.2 |
+| Package agents, skills, commands and hooks as a Claude Code plugin so they load from outside the project repo | `.claude/`; spec 20.3 |
+| Run a ticket in a cloned repo: bare clone + worktree per ticket, profile `check` as the Stop-hook gate, one PR per repo for multi-repo tickets | `scripts/worktree/`, `.claude/hooks/stop-check.sh`; spec 20.3 |
+| Stack pack: turn the NestJS / Hasura / compose parts into the first pack (profile template + skills + starter) | `apps/`, `hasura/`, `docker-compose.yml`, skills; spec 20.4 |
+| Per-ticket compose override for linked repos (offset ports), or `max_concurrency: 1` | spec 20.5 |
+| GitHub App limited to linked repos; `add-project` checks branch protection | SETUP.md; spec 20.6 |
 | Dispatcher: polls Linear every `dispatcher.poll_seconds` with no LLM, locks, creates worktrees, runs `claude -p "/pick <ID>"` in the devcontainer, records runs in `.factory/runs/` | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |
 | Start at login: launchd plist (macOS), systemd user unit (Linux) | `scripts/factory/dispatcher/README.md` |
 | Tracker adapter interface (spec 5.1) + Linear adapter for the dispatcher | `scripts/factory/tracker/adapter.ts` |
