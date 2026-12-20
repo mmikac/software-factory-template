@@ -17,6 +17,7 @@ factory_project() {
   if [[ -n "$p" ]]; then
     ws="$(node scripts/factory/projects.ts workspace "$p")"
     mkdir -p "$ws"
+    export FACTORY_GRAPH="$ws/.graph/graph.json"   # read by the project's graph MCP server (make graph)
     CLAUDE_PROJECT_ARGS=(--mcp-config "projects/$p/.mcp.json" --strict-mcp-config --add-dir "$ws")
   fi
 }

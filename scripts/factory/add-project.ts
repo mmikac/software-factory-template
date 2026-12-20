@@ -21,6 +21,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { stringify } from 'yaml';
 import { PROJECT_NAME, projectDir, projectWorkspace } from './paths.ts';
+import { GRAPH_SERVER } from './graph.ts';
 import { listProjects, type RepoLink, type Tracker } from './projects.ts';
 
 export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
@@ -64,7 +65,7 @@ const realRun: Run = (cmd, args) => {
 
 /** Accepts https://github.com/o/r(.git), git@github.com:o/r.git or o/r. */
 export function parseRepo(input: string): { owner: string; repo: string; url: string } | undefined {
-  const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(input.trim());
+  const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(input ?? '').trim());
   if (!m || m[1] === '.' || m[2] === '.') return undefined;
   return { owner: m[1], repo: m[2], url: `https://github.com/${m[1]}/${m[2]}.git` };
 }
@@ -143,7 +144,7 @@ export function projectYaml(a: Answers, repos: RepoLink[]): string {
 
 export function mcpJson(tracker: Tracker): string {
   const s = MCP_SERVERS[tracker];
-  return JSON.stringify({ mcpServers: { [s.name]: { type: 'http', url: s.url } } }, null, 2) + '\n';
+  return JSON.stringify({ mcpServers: { [s.name]: { type: 'http', url: s.url }, graph: GRAPH_SERVER } }, null, 2) + '\n';
 }
 
 // ---- Interactive layer ----------------------------------------------------------
@@ -269,7 +270,9 @@ async function main(): Promise<void> {
   console.log(`  1. make claude P=${answers.name}   (P is optional while this is your only project)`);
   console.log(`  2. in Claude Code: /mcp, sign in to ${tracker}`);
   console.log(`  3. on the board: the claude labels and the factory statuses (SETUP.md section 3)`);
-  console.log('  Being built: make scan (repo profiles), make graph (code graph), the smoke test.');
+  console.log(`  4. make scan P=${answers.name}     (the scout proposes repo profiles as a hub PR; approve them there)`);
+  console.log(`  5. make graph P=${answers.name}    (the code graph across the repos)`);
+  console.log(`  6. make doctor P=${answers.name}   (checks that everything is in place)`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

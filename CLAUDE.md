@@ -14,7 +14,7 @@ Rules every agent in this repo follows. This repo is a **software factory**: tic
 9. Don't edit `.claude/settings.json`, `.claude/hooks/`, or budgets in `factory.config.yaml` unless the ticket is explicitly about the factory itself (a human reviews those PRs like any other).
 
 ## Finding context (cheaply)
-- **Query the code graph (graphify) first, then open only the files it points to.** *Phase 1: graphify isn't installed yet (Phase 2).* Until then: `Grep`/`Glob` for the symbols you need, then `Read` only those files. Don't read whole directories.
+- **Query the code graph first, then open only the files it points to.** In a project session the `graph` MCP server holds one graph over all the project's repos, each node tagged with its repo (`mcp__graph__query_graph`, `get_node`, `get_neighbors`, `shortest_path`, `affected`); `make graph` builds it. If it isn't connected: `Grep`/`Glob` for the symbols you need, then `Read` only those files. Don't read whole directories.
 - Load a skill only when the task touches its area: `.claude/skills/{nestjs,hasura,postgres-migrations,valkey,s3,opensearch}/SKILL.md`. They are knowledge about the stack in the project repos.
 - A project repo's own `CLAUDE.md` / `AGENTS.md` and existing code set its style; follow them.
 - The tracker is the record for tickets, plans and decisions. Don't copy them into the repo.

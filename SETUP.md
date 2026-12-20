@@ -49,7 +49,12 @@ It checks each repo with your `gh` login (reachable, default branch, branch prot
 ### 2.2 Working on a project
 - `make claude P=shop` starts Claude Code for that project only: its tracker connection, its repos. **Shortcuts:** with one project, `make claude` is enough; a ticket key finds its project, so `make pick T=SHOP-12` needs no `P`.
 - `make projects` lists them. A session never sees another project's files: the guard blocks them.
-- Being built: `make scan` (repo profiles), `make graph` (code graph), the smoke test.
+
+### 2.3 Repo profiles: `make scan` (once per project, again when a repo's tooling changes)
+The scout agent reads each repo and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the hub (`projects/<name>/profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `/pick` stops at execution until the repos it needs are approved.
+
+### 2.4 Code graph: `make graph`
+`make graph [P=shop]` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM): `pipx install "graphifyy[mcp]"` first (the devcontainer has it). It goes to `<hub>.workspace/<name>/.graph/graph.json`. Agents query it through the project's `graph` MCP server before opening files, so they read less code. `/pick` rebuilds it when it is older than 24 hours. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).
 
 ## 3. The board (Linear or Jira)
 Sections 3.1–3.3 are for Linear; 3.4 says what differs for Jira.

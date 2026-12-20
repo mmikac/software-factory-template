@@ -38,6 +38,7 @@
       "Bash(pnpm exec eslint:*)",
       "Bash(pnpm exec tsc:*)",
       "Bash(node scripts/factory/budget.ts:*)",
+      "mcp__graph",
       "mcp__linear__list_issues",
       "mcp__linear__get_issue",
       "mcp__linear__list_comments",

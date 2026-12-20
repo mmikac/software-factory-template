@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Factory step 10. Use after the coder finishes to review the branch diff for correctness, conventions and design, and to verify the tests really cover every acceptance criterion. Read-only; may run the repo's test and lint commands.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__graph__query_graph, mcp__graph__get_node, mcp__graph__get_neighbors, mcp__graph__shortest_path, mcp__graph__affected, mcp__graph__graph_stats
 model: opus
 ---
 

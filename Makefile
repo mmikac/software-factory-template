@@ -88,8 +88,8 @@ endef
 
 scan: ## Scout the project's repos and open the profiles as a hub PR: make scan [P=<project>] [R=repo,repo]
 	@scripts/factory/scan.sh "$(P)" "$(R)"
-graph: ## [Phase 1, being built] Rebuild a project's code graph: make graph P=<project>
-	$(call todo,Phase 1)
+graph: ## Build the project's code graph across all its repos (graphify): make graph [P=<project>]
+	@p="$$($(RESOLVE))"; node scripts/factory/graph.ts build "$$p"
 security: ## [Phase 1, being built] Secret scan, dependency audit, license check on a ticket's repos
 	$(call todo,Phase 1)
 ui: ## [Phase 1, being built] Factory UI on localhost

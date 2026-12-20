@@ -56,6 +56,7 @@ Map board status names through `statuses` (the project's override, else `factory
 | anything else | | release lock, stop |
 
 ### 4.1 Refine (steps 2–6)
+0. Refresh the code graph if it is old: `node scripts/factory/graph.ts ensure <project>` (rebuilds when it is missing or older than 24 h). If it fails, say so in your summary and go on; agents fall back to Grep/Glob.
 1. (Only from `todo`) Ask **triage** to triage this ticket.
    - `reject-incomplete` → comment listing what's missing (use the template in SETUP.md), set `needs_input`, go to 7.
    - `flag-too-big` → ask **advisor** to split it (sub-tickets), comment on the parent with the split, set `needs_input`, go to 7.

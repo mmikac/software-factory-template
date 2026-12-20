@@ -82,7 +82,10 @@ test('addProject writes project.yaml and .mcp.json, and clones every repo into t
     );
     assert.deepEqual(proj.storage, { s3: { provider: 'r2' } });
     assert.deepEqual(JSON.parse(readFileSync(path.join(res.dir, '.mcp.json'), 'utf8')), {
-      mcpServers: { linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } },
+      mcpServers: {
+        linear: { type: 'http', url: 'https://mcp.linear.app/mcp' },
+        graph: { type: 'stdio', command: 'graphify-mcp', args: ['${FACTORY_GRAPH}'] },
+      },
     });
     assert.ok(existsSync(path.join(res.dir, 'profiles')));
     const clones = calls.filter((c) => c[0] === 'git').map((c) => c.at(-1));

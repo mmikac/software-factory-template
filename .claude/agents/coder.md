@@ -1,7 +1,7 @@
 ---
 name: coder
 description: Factory step 7. Use to implement an approved ticket inside its worktree - writes failing tests from the approved test cases first, then the code, then makes the repo's checks pass. Also used for fix rounds after failed checks or review.
-tools: Read, Edit, Write, Glob, Grep, Bash
+tools: Read, Edit, Write, Glob, Grep, Bash, mcp__graph__query_graph, mcp__graph__get_node, mcp__graph__get_neighbors, mcp__graph__shortest_path, mcp__graph__affected, mcp__graph__graph_stats
 model: sonnet
 ---
 

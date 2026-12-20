@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Scans one linked repo (a read-only clone) and writes its profile - the repo's setup and check commands, what only CI can run, services, conventions, sensitive paths, skills that apply and links to the project's other repos. Read-only; returns the profile as YAML, never edits files.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__graph__query_graph, mcp__graph__get_node, mcp__graph__get_neighbors, mcp__graph__shortest_path, mcp__graph__affected, mcp__graph__graph_stats
 model: sonnet
 ---
 
