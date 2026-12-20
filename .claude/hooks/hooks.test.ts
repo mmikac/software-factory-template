@@ -217,8 +217,12 @@ test('agent-log appends subagent events with the ticket, and never blocks', () =
   spawnSync('git', ['init', '-q'], { cwd: dir });
   mkdirSync(path.join(dir, '.factory'), { recursive: true });
   writeFileSync(path.join(dir, '.factory', 'worktree.env'), 'WT_ID=ENG-7\n');
-  const send = (input: unknown) =>
-    spawnSync('node', [agentLog], { input: typeof input === 'string' ? input : JSON.stringify(input), env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, encoding: 'utf8' });
+  const send = (input: unknown, extra: Record<string, string> = {}) =>
+    spawnSync('node', [agentLog], {
+      input: typeof input === 'string' ? input : JSON.stringify(input),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, FACTORY_PROJECT: '', FACTORY_TICKET: '', ...extra },
+      encoding: 'utf8',
+    });
   assert.equal(send({ hook_event_name: 'SubagentStart', agent_type: 'coder', agent_id: 'a1', session_id: 's1' }).status, 0);
   assert.equal(send({ hook_event_name: 'SubagentStop', agent_type: 'coder', agent_id: 'a1', session_id: 's1', agent_transcript_path: '/t.jsonl' }).status, 0);
   assert.equal(send('not json').status, 0, 'bad input still exits 0');
@@ -226,4 +230,8 @@ test('agent-log appends subagent events with the ticket, and never blocks', () =
   assert.equal(lines.length, 2);
   assert.deepEqual([lines[0].event, lines[0].agent_type, lines[0].ticket], ['SubagentStart', 'coder', 'ENG-7']);
   assert.equal(lines[1].transcript, '/t.jsonl');
+  assert.equal(lines[0].project, null);
+  send({ hook_event_name: 'SubagentStart', agent_type: 'advisor', agent_id: 'a2' }, { FACTORY_PROJECT: 'shop', FACTORY_TICKET: 'shop-3' });
+  const last = JSON.parse(readFileSync(path.join(dir, '.factory', 'agents.jsonl'), 'utf8').trim().split('\n').pop() ?? '{}') as Record<string, unknown>;
+  assert.deepEqual([last.project, last.ticket], ['shop', 'SHOP-3']);
 });

@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noUnusedLocals": true
   },
-  "include": [".claude/hooks/**/*.ts", "scripts/**/*.ts", "eslint.config.ts"]
+  "include": [".claude/hooks/**/*.ts", "scripts/**/*.ts", "tools/factory-ui/server/**/*.ts", "eslint.config.ts"]
 }

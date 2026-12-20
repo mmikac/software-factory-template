@@ -3,8 +3,9 @@
 // <main checkout>/.factory/agents.jsonl, for agent utilisation in the factory
 // dashboard (docs/factory/SPEC.md section 14). Never blocks: always exits 0.
 //
-// Line: { at, event, agent_type, agent_id, session_id, ticket, transcript }
-// `ticket` comes from the worktree's .factory/worktree.env (WT_ID), if any.
+// Line: { at, event, agent_type, agent_id, session_id, project, ticket, transcript }
+// `project` and `ticket` come from FACTORY_PROJECT / FACTORY_TICKET (make claude T=,
+// make pick), else the ticket from a hub worktree's .factory/worktree.env (WT_ID).
 // `transcript` is the subagent transcript path (on stop); the dashboard can read
 // per-agent token usage from it later.
 
@@ -28,6 +29,7 @@ export interface AgentEvent {
   agent_type: string | null;
   agent_id: string | null;
   session_id: string | null;
+  project: string | null;
   ticket: string | null;
   transcript: string | null;
 }
@@ -52,14 +54,15 @@ function ticketOf(projectDir: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-export function toEvent(input: AgentEventInput, projectDir: string, now: Date = new Date()): AgentEvent {
+export function toEvent(input: AgentEventInput, projectDir: string, now: Date = new Date(), env: NodeJS.ProcessEnv = process.env): AgentEvent {
   return {
     at: now.toISOString(),
     event: input.hook_event_name ?? 'unknown',
     agent_type: input.agent_type ?? null,
     agent_id: input.agent_id ?? null,
     session_id: input.session_id ?? null,
-    ticket: ticketOf(projectDir),
+    project: env.FACTORY_PROJECT || null,
+    ticket: env.FACTORY_TICKET?.toUpperCase() || ticketOf(projectDir),
     transcript: input.agent_transcript_path ?? null,
   };
 }

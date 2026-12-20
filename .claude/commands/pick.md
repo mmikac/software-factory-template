@@ -42,6 +42,8 @@ Fetch the ticket (Tracker operations: read a ticket).
 - Has the `lock_label` → stop: another run owns it.
 - Otherwise add the `lock_label` now. **Whatever happens later, remove it before you finish** (section 7).
 
+**Progress events (for the Factory UI).** Each time the ticket enters a step, record it: `node scripts/factory/events.ts <ID> <step> [--title "<ticket title>"] [--url <ticket URL>] [--pr <repo>=<PR URL>]... [--note "<short note>"]`. Give `--title` and `--url` on the first event of a run; `--pr` once each PR exists. Steps: `triage`, `questions`, `needs-input`, `plan`, `plan-review` (refine); `tests`, `code`, `checks`, `review`, `compliance`, `pr`, `ci`, `in-review`, `merged` (execute); `blocked` (section 6, with the reason as `--note`), `error` (a run that failed). An event that fails to record never stops the run.
+
 ## 4. Route by status
 Map board status names through `statuses` (the project's override, else `factory.config.yaml`).
 

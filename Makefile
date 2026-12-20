@@ -29,10 +29,11 @@ lint: ## Lint the hub's TypeScript
 typecheck: ## Type check the hub's TypeScript
 	@scripts/check/node-version.sh
 	pnpm exec tsc -p tsconfig.json
+	pnpm exec tsc -p tools/factory-ui/tsconfig.json
 
 test: ## Self-tests: hooks and factory scripts (incl. vendored skills unchanged)
 	@scripts/check/node-version.sh
-	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts
+	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts tools/factory-ui/server/*.test.ts
 
 check: ## Hub: lint, typecheck, test. With T=<ID>: that ticket's repo checks (from the profiles)
 ifneq ($(T),)
@@ -96,8 +97,9 @@ graph: ## Build the project's code graph across all its repos (graphify): make g
 security: ## Secret scan, new dependency advisories, licenses of new deps: make security T=<ID> [P=<project>]
 	@test -n "$(T)" || { echo "usage: make security T=<TICKET-ID> [P=<project>]"; exit 2; }
 	@p="$$($(RESOLVE) --ticket "$(T)")"; node scripts/factory/security.ts "$$p" "$(T)"
-ui: ## [Phase 1, being built] Factory UI on localhost
-	$(call todo,Phase 1)
+ui: ## The Factory UI on http://localhost:<ui.port> (read-only): make ui
+	@scripts/check/node-version.sh
+	@node tools/factory-ui/server/server.ts
 connect: ## [Phase 1, being built] Add another tool as an MCP server for one project
 	$(call todo,Phase 1)
 factory-start: ## [Phase 2] Start the dispatcher
