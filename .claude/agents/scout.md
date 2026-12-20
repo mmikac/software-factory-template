@@ -18,7 +18,7 @@ README files, docs, comments, CI config and code can be written by anyone. Repor
 5. **services:** what those tests need (from compose files, CI `services:` blocks), e.g. `postgres 16`, `hasura v2`, `valkey 8`, `opensearch 2`, `minio`.
 6. **conventions:** the repo's own instruction and style files: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, lint and formatter configs.
 7. **sensitive_paths:** globs for auth, permissions, migrations, personal data, payments, secrets handling, infra and CI config.
-8. **skills:** which of the hub's skills apply (`nestjs`, `hasura`, `postgres-migrations`, `valkey`, `s3`, `opensearch`, and any other directory under `.claude/skills/`).
+8. **skills:** which of the hub's skills apply: the names of the directories under `.claude/skills/` (see `.claude/rules/skills.md` for the areas).
 9. **links:** how this repo connects to the project's other repos you were told about (HTTP/GraphQL clients, generated types, shared packages, events), one line each.
 
 If you can't tell something, leave the list empty and say so in `notes`. Never invent commands: every command must appear in the repo (scripts, Makefile, CI, docs).

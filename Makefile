@@ -9,7 +9,7 @@ SHELL := bash
 MAKEFLAGS += --no-print-directory
 
 .PHONY: help init add-project projects install lint typecheck test check \
-  wt wt-clean claude pick budget budget-reset \
+  wt wt-clean claude pick skills-update budget budget-reset \
   scan graph security ui connect factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
@@ -30,7 +30,7 @@ typecheck: ## Type check the hub's TypeScript
 	@scripts/check/node-version.sh
 	pnpm exec tsc -p tsconfig.json
 
-test: ## Self-tests: hooks, budget, init, projects, add-project
+test: ## Self-tests: hooks and factory scripts (incl. vendored skills unchanged)
 	@scripts/check/node-version.sh
 	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts
 
@@ -73,6 +73,9 @@ claude: ## Start Claude Code for one project: make claude [P=<project>] (P optio
 pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID> [P=<project>] (P found from the key)
 	@test -n "$(T)" || { echo "usage: make pick T=<TICKET-ID> [P=<project>]"; exit 2; }
 	scripts/factory/pick.sh "$(T)" "$(P)"
+
+skills-update: ## Compare the vendored skills with upstream (ARGS="--apply" to take changes; then review the PR)
+	@node scripts/factory/skills.ts update $(S) $(ARGS)
 
 budget: ## Show budget / circuit breaker state (T=<ID> for one ticket)
 	@node scripts/factory/budget.ts status $(T)

@@ -12,4 +12,4 @@ paths:
 - DTOs with `class-validator` for every input.
 - Services throw Nest HTTP exceptions. Never leak driver errors or stack traces to clients.
 - Fail fast on missing config with a clear message.
-- Details: `.claude/skills/nestjs/SKILL.md`.
+- Details: the `nestjs-*` skills; how they apply here: `skills.md`.

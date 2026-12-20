@@ -15,7 +15,7 @@ Rules every agent in this repo follows. This repo is a **software factory**: tic
 
 ## Finding context (cheaply)
 - **Query the code graph first, then open only the files it points to.** In a project session the `graph` MCP server holds one graph over all the project's repos, each node tagged with its repo (`mcp__graph__query_graph`, `get_node`, `get_neighbors`, `shortest_path`, `affected`); `make graph` builds it. If it isn't connected: `Grep`/`Glob` for the symbols you need, then `Read` only those files. Don't read whole directories.
-- Load a skill only when the task touches its area: `.claude/skills/{nestjs,hasura,postgres-migrations,valkey,s3,opensearch}/SKILL.md`. They are knowledge about the stack in the project repos.
+- Load a skill only when the task touches its area. `.claude/rules/skills.md` maps areas to skills (NestJS, PostgreSQL, Hasura v2, Valkey, S3, OpenSearch, security review) and says how the vendored ones are tailored here. They are knowledge about the stack in the project repos.
 - A project repo's own `CLAUDE.md` / `AGENTS.md` and existing code set its style; follow them.
 - The tracker is the record for tickets, plans and decisions. Don't copy them into the repo.
 
