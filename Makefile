@@ -93,8 +93,9 @@ scan: ## Scout the project's repos and open the profiles as a hub PR: make scan 
 	@scripts/factory/scan.sh "$(P)" "$(R)"
 graph: ## Build the project's code graph across all its repos (graphify): make graph [P=<project>]
 	@p="$$($(RESOLVE))"; node scripts/factory/graph.ts build "$$p"
-security: ## [Phase 1, being built] Secret scan, dependency audit, license check on a ticket's repos
-	$(call todo,Phase 1)
+security: ## Secret scan, new dependency advisories, licenses of new deps: make security T=<ID> [P=<project>]
+	@test -n "$(T)" || { echo "usage: make security T=<TICKET-ID> [P=<project>]"; exit 2; }
+	@p="$$($(RESOLVE) --ticket "$(T)")"; node scripts/factory/security.ts "$$p" "$(T)"
 ui: ## [Phase 1, being built] Factory UI on localhost
 	$(call todo,Phase 1)
 connect: ## [Phase 1, being built] Add another tool as an MCP server for one project

@@ -13,7 +13,7 @@
 //   - with FACTORY_PROJECT set (make claude P=...), any tool reaching another
 //     project's folder (projects/<other>/ or the workspace's <other>/)
 // And, when Claude Code reports which subagent is calling (agent_type), keeps
-// the read-only roles (triage, advisor, reviewer) to read-only shell commands.
+// the read-only roles (triage, advisor, reviewer, compliance, scout) to read-only shell commands.
 //
 // Exit 2 + stderr = block (the message goes back to Claude). Exit 0 = no opinion,
 // the normal permission rules in .claude/settings.json then apply.
@@ -53,7 +53,7 @@ function otherProject(p: string, hub: string, project: string, env: NodeJS.Proce
   return owner && owner !== project ? owner : undefined;
 }
 
-const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['triage', 'advisor', 'reviewer']);
+const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['triage', 'advisor', 'reviewer', 'compliance', 'scout']);
 const PROTECTED_BRANCHES: readonly string[] = ['main', 'master'];
 const BUDGET_SCRIPT = /budget\.ts$/;
 
@@ -211,7 +211,7 @@ function checkBash(command: string, { root, cwd, agentType, project, env }: Bash
       if (targets.includes('deploy-prod')) block('production deploys need a human (production gate).');
       if (targets.includes('budget-reset')) block("only a human resets a ticket's budget / circuit breaker.");
       if (readOnlyAgent) {
-        const allowed = new Set(['test', 'lint', 'typecheck', 'check', 'help']);
+        const allowed = new Set(['test', 'lint', 'typecheck', 'check', 'security', 'help']);
         const bad = targets.filter((t) => !allowed.has(t));
         if (bad.length) block(`the ${agentType} agent is read-only; make ${bad.join(' ')} is not allowed.`);
       }

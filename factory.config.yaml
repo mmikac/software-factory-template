@@ -44,6 +44,11 @@ quality:
   min_changed_coverage: 80   # % on changed code (Phase 3)
   mutation_testing: false    # (Phase 3)
 
+security:                    # make security T=<ID> (scripts/factory/security.ts)
+  licenses:                  # licenses of dependencies a ticket adds (SPDX ids)
+    allow: [MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, Unlicense, BlueOak-1.0.0, Python-2.0, MPL-2.0, CC-BY-4.0]
+    deny: [GPL, AGPL, LGPL, SSPL, EUPL, CC-BY-NC, BUSL]   # id prefixes; blocks the PR. Anything else: a human checks it
+
 review_routing:              # (Phase 2) which extra reviewers run, by changed paths
   security: ["**/auth/**", "**/guards/**", "**/*.dto.ts", "package.json", "pnpm-lock.yaml"]
   performance: ["**/*.repository.ts", "**/*.sql", "**/hasura/**", "**/*.resolver.ts"]

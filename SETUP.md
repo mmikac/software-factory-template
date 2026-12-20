@@ -101,6 +101,9 @@ Why this matters and who it's for.
 ## Test cases
 (the advisor fills this in from the acceptance criteria)
 
+## Compliance
+(the advisor fills this in: standards that apply, personal / card / health data touched, access rules, decisions for a human)
+
 ## Done when
 All acceptance criteria are covered by tests, the PRs' CI is green, and the PRs are merged.
 ```

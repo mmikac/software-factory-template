@@ -13,6 +13,7 @@ Most skills in `.claude/skills/` are **vendored** from their maintainers and pin
 | S3-compatible storage | ours: `s3` |
 | OpenSearch | ours: `opensearch` |
 | Security review | `sentry-security-review`, `find-bugs`, `gha-security-review` (Sentry), `sharp-edges`, `differential-review` (Trail of Bits) |
+| Compliance | ours: `owasp-secure-coding` (always), and per project `gdpr`, `soc2-iso27001`, `pci-dss`, `hipaa` |
 
 ## Overrides of the vendored skills
 - **No services, no Docker.** Where a skill says to start a database, cache, search engine or container, or to scaffold a new project, don't: the factory works in existing repos and leaves service tests to the repo's CI.

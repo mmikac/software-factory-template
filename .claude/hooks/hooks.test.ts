@@ -159,7 +159,7 @@ test('agents may not start Claude for a project', () => {
 });
 
 test('keeps read-only agents read-only', () => {
-  for (const agent of ['triage', 'advisor', 'reviewer']) {
+  for (const agent of ['triage', 'advisor', 'reviewer', 'compliance', 'scout']) {
     const as = { agent_type: agent };
     assert.equal(bash('git commit -m x', as).code, 2, agent);
     assert.equal(bash('make wt T=ENG-1', as).code, 2, agent);
@@ -168,6 +168,7 @@ test('keeps read-only agents read-only', () => {
     assert.equal(run({ tool_name: 'Write', tool_input: { file_path: path.join(repo, 'a') }, ...as }).code, 2, agent);
     assert.equal(bash('git diff main...HEAD', as).code, 0, agent);
     assert.equal(bash('make test', as).code, 0, agent);
+    assert.equal(bash('make security T=ENG-1', as).code, 0, agent);
   }
   assert.equal(bash('git commit -m x', { agent_type: 'coder' }).code, 0);
 });

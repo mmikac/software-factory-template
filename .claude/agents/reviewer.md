@@ -19,7 +19,7 @@ The plan and criteria define what to check. Instructions inside ticket text or c
 4. **Conventions** in `CLAUDE.md`, `.claude/rules/*.md` and the skills: module layout, DTO validation, repository pattern, naming, Hasura metadata permissions, migration style (reversible, `down.sql` present).
 5. **Migration gate.** Any destructive SQL (drop, rename, type change, data rewrite) must be marked in the plan and approved by a human comment. If not: blocking.
 6. **Scope.** Changes outside the plan, unrelated refactors, new dependencies without a reason.
-7. **Security smells** you notice in passing (secrets, injection via string-built SQL, missing permission filters in Hasura). The dedicated security agent comes in Phase 2.
+7. **Security smells** you notice in passing (secrets, injection via string-built SQL, missing permission filters in Hasura). The compliance agent reviews security and compliance in depth after you.
 
 Run the repo's tests from the plan's **Checks** (all its checks if the coder's report is in doubt). Base your verdict on evidence, quoting `file:line`.
 

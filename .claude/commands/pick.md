@@ -76,6 +76,10 @@ Coding happens in the ticket's **worktrees**: one per repo the plan touches, in 
    - Fails → `node scripts/factory/budget.ts fix-round <ID> --reason "<short cause>"`. Exit 3 → **Blocked** (6). Otherwise send the failure output to **coder** and repeat from 5.
 6. Ask **reviewer** to review each repo's branch (`git -C <worktree> diff origin/<default>...HEAD`) against the plan and criteria, including cross-repo consistency (API and client agree).
    - `request-changes` → `fix-round` as above (exit 3 → Blocked), send the blocking findings to **coder**, then back to 5.
+6b. Compliance: run `make security T=<ID>` (secret scan, new dependency advisories, licenses of new dependencies; evidence in `.factory/evidence/<ID>/`). Then ask **compliance** to check the ticket: give it the ticket id, each repo's worktree and default branch, the Plan, Test cases and Compliance sections, the project's `compliance` list, and the reviewer's verdict.
+   - `fail` → `fix-round` (exit 3 → Blocked), send the blocking findings to **coder**, back to 5.
+   - `needs-human` → comment the `for_human` questions on the ticket, set `needs_input`, go to 7. (Work stays in the worktrees.)
+   - `pass` → write its `evidence` to `.factory/evidence/<ID>/compliance.md`; it becomes each PR's **Compliance** section.
 7. In each worktree: `git fetch origin <default> && git rebase origin/<default>`, run `make check T=<ID>` again, then `git push -u origin HEAD`. Never push to the default branch, never force-push. A rebase conflict you can't resolve within the plan is a failed round.
 8. Open **one PR per repo**, in the plan's merge order: `gh pr create -R <owner>/<repo> --base <default> --head <branch> --title "<ID>: <ticket title>" --body-file <file>` (body file under `.factory/`). Body:
    ```
