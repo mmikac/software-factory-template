@@ -186,19 +186,17 @@ For each linked repo, the read-only **scout** agent reads the repo once and writ
 
 ## 7. Skills for the main stack
 
-The stack is **knowledge, not services**. Skills are reused from the official skill repos of each tool where they exist, copied into `skills/vendor/<source>@<commit>` and pinned in `skills.lock` (repo, commit, license). Our changes go in a small overlay in `skills/local/`; `make skills-update` shows upstream changes for review. Nothing is installed straight from upstream: a skill runs with the agent's permissions, so each import is scanned and reviewed.
+The stack is **knowledge, not services**. Skills are reused from the official skill repos of each tool where they exist, copied unmodified into `.claude/skills/<name>/` with their license, and pinned in `.claude/skills/vendor.lock.json` (repo, commit, license, content hash; `make check` fails if a vendored skill changes). Our local guidance goes in an overlay, `.claude/rules/skills.md` (always loaded): which skill applies to which area, the overrides (no services, no live databases, data access follows the repo, no telemetry, security skills report and don't fix), and house conventions. `make skills-update` shows upstream changes, applied as a reviewed PR. Nothing is installed straight from upstream: a skill runs with the agent's permissions, so each import is reviewed, and skills that ship scripts are not vendored.
 
 | Area | Source |
 |---|---|
-| NestJS | nestjs/agent-skills (MIT) |
-| PostgreSQL | supabase-postgres-best-practices (MIT), timescale/pg-aiguide (Apache-2.0) |
-| Valkey | valkey-io/valkey-skills (BSD-3), redis/agent-skills (MIT) |
-| OpenSearch | opensearch-project/opensearch-agent-skills (Apache-2.0) |
-| S3-compatible storage | minio/skills (Apache-2.0) |
-| Security and review | getsentry/skills (Apache-2.0), cloudflare/security-audit-skill (MIT), trailofbits/skills (CC-BY-SA 4.0: our edits to these stay share-alike and separate) |
-| Hasura v2, compliance checklists | none official: written by us |
+| NestJS | nestjs/agent-skills (MIT): nestjs, nestjs-feature, nestjs-testing, nestjs-data, nestjs-auth, nestjs-production |
+| PostgreSQL | supabase-postgres-best-practices (MIT); design-postgres-tables, postgres-database-migration (timescale/pg-aiguide, Apache-2.0); ours: postgres-migrations (the migration gate) |
+| Valkey | valkey (valkey-io/valkey-skills, BSD-3) |
+| Security and review | sentry-security-review, gha-security-review, find-bugs (getsentry/skills, Apache-2.0); sharp-edges, differential-review (trailofbits/skills, CC-BY-SA 4.0, kept unmodified) |
+| Hasura v2, S3, OpenSearch, compliance | written by us: hasura, s3, opensearch, owasp-secure-coding, gdpr, soc2-iso27001, pci-dss, hipaa |
 
-Until the vendored skills land, `.claude/skills/` holds short interim skills with the same names.
+Not vendored, and why: the official OpenSearch skill starts Docker; MinIO's targets the `mc` admin CLI, not application code; Cloudflare's security audit and Sentry's skill-scanner ship scripts; Redis' adds little over Valkey's.
 
 ---
 
@@ -223,7 +221,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 
 ## 9. Skills and rules
 
-**Skills** (`.claude/skills/`) are loaded only when a task needs them. Each is written from the **official documentation** of the version in use, with best practice, security notes and links to the docs.
+**Skills** (`.claude/skills/`) are loaded only when a task needs them. Vendored ones come from their maintainers (section 7); ours are written from the **official documentation** of the version in use, with best practice, security notes and links to the docs. The table lists the areas; the skill names are in section 7.
 
 | Skill | Covers |
 |---|---|
@@ -233,7 +231,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 | valkey | Key naming, TTLs, cache-aside and invalidation, locks, rate limits, streams/queues, eviction |
 | s3 | S3-compatible storage (provider from `project.yaml`): presigned URLs, multipart uploads, bucket policies, encryption, lifecycle, no public buckets |
 | opensearch | Mappings as code, aliases and zero-downtime reindex, queries, security plugin, test fixtures |
-| secure-code | OWASP Top 10 / ASVS: input validation, authn/authz, secrets, injection, SSRF, logging without sensitive data, dependency hygiene |
+| owasp-secure-coding | OWASP Top 10 / ASVS: input validation, authn/authz, secrets, injection, SSRF, logging without sensitive data, dependency hygiene |
 | gdpr | Personal data inventory, minimisation, retention and deletion, consent, data subject requests, logging/PII |
 | soc2-iso27001 | Change management evidence, access control, segregation of duties, audit trail, incident hooks |
 | pci-dss | Card data scope, tokenisation, no PAN in logs/DB, encryption, access logging |
@@ -306,13 +304,13 @@ interface TrackerAdapter {
 ## 12. Security and compliance
 
 **Baseline for every agent and every project:**
-- OWASP secure coding (skill `secure-code`) in planning, coding and review.
-- `make security` per repo: secret scan (gitleaks), dependency audit (`pnpm audit` / OSV-Scanner), license check; part of the profile `check`. SAST (Semgrep) in Phase 2.
+- OWASP secure coding (skill `owasp-secure-coding`) in planning, coding and review.
+- `make security T=<ID>` over every touched repo: a built-in secret scan of the diff (plus gitleaks when installed), a dependency audit that counts only **new** high or critical advisories against the base branch's lockfile (`pnpm audit` / `npm audit`), and a license check of added dependencies against `security.licenses` in `factory.config.yaml`. `/pick` runs it before the compliance agent. SAST (Semgrep) in Phase 2.
 - No secrets, personal data or card/health data in code, logs, fixtures or test data.
 
-**Per project** (`compliance:` in `project.yaml`): `gdpr`, `soc2`, `iso27001`, `pci`, `hipaa`. Each switches on its skill for advisor, coder and compliance agents, adds plan questions and review checks, and extends the evidence.
+**Per project** (`compliance:` in `project.yaml`): `gdpr`, `soc2-iso27001`, `pci-dss`, `hipaa`. Each switches on its skill for advisor, coder and compliance agents, adds plan questions and review checks, and extends the evidence.
 
-**Evidence for certifications (every PR):** a `Compliance` section in the PR body and a record in `.factory/evidence/<ticket>.json`:
+**Evidence for certifications (every PR):** a `Compliance` section in the PR body and a record in `.factory/evidence/<ticket>/` (`security.json`/`.md`, `compliance.md`):
 
 | Control | Evidence |
 |---|---|
@@ -347,7 +345,7 @@ The evidence is collected for audits (SOC 2 CC8 change management, ISO 27001 A.8
 
 ## 14. Factory UI (Phase 1)
 
-A read-only single-page app (React + a thin local server) in `tools/factory-ui/`, started with `make ui`, bound to localhost. It shows only what the developer's own hub knows, never keys or `.env`.
+**Built.** A read-only single-page app in `tools/factory-ui/` (plain TypeScript, no framework, and a `node:http` server with no dependencies), started with `make ui`, bound to 127.0.0.1, GET only. It shows only what the developer's own hub knows, never keys or `.env`. The main screen is the **Factory floor**: the stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets and steps. Sources in Phase 1: `.factory/events.jsonl` (written by `/pick` at each step), `agents.jsonl`, `metrics.jsonl` and budgets; the tracker and GitHub adapters (Phase 2) add the full board and live PR state. The table is the target:
 
 | Screen | Shows | Sources |
 |---|---|---|
@@ -414,6 +412,8 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 | `wt T=<ID>` / `wt-clean T=<ID>` | Worktrees for every repo the ticket touches / remove them |
 | `check T=<ID>` | Each touched repo's profile `check`; what the Stop hook runs |
 | `security T=<ID>` | Secret scan, dependency audit, license check |
+| `doctor [P=<project>]` | Check the laptop and the project are set up |
+| `skills-update [S=<skill>]` | Show upstream changes of the vendored skills |
 | `ui` | Factory UI on localhost, with a project picker |
 | `test` | The hub's own tests: hooks, scripts, adapters, UI |
 | `factory-start` / `factory-stop` | Dispatcher (Phase 2) |
@@ -438,7 +438,7 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 
 ## 20. Rollout phases and their acceptance criteria
 
-### Phase 1: the hub, one ticket end to end (build now)
+### Phase 1: the hub, one ticket end to end (built; the end-to-end run is still to do)
 Hub with `make init` (Linear **or Jira**, GitHub repos, compliance, S3 provider), scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents triage / scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop running profile checks, agent log), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (board, ticket detail, needs attention, usage & projects), `/pick` run by hand, devcontainer.
 **Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced by the hook, every step visible in the UI, and no factory file committed into either repo.
 

@@ -1,10 +1,10 @@
 # SETUP
 
-One-time setup of the factory hub on your laptop (Phase 1: Linear, `/pick` by hand). Design: `docs/factory/SPEC.md`.
+One-time setup of the factory hub on your laptop (Phase 1: Linear or Jira, `/pick` by hand). Design: `docs/factory/SPEC.md`.
 
 The hub is a pure Claude Code setup. It runs no services and is never installed into your projects: you link a board and your GitHub repos to it. Each repo's own checks and CI stay as they are.
 
-> **Hub build in progress.** Built: `make add-project`, several projects kept apart, project shortcuts, Linear and Jira in `/pick`. Being built: the scout and repo profiles, worktrees in the linked repos, the code graph, the Factory UI.
+> **Phase 1 is built.** What's left is the first real ticket end to end on your board (section 8); `docs/factory/TODO.md` lists what that run must confirm.
 
 ## 1. Prerequisites
 - Git and GNU Make.
@@ -55,6 +55,13 @@ The scout agent reads each repo and proposes its **profile**: the setup and chec
 
 ### 2.4 Code graph: `make graph`
 `make graph [P=shop]` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM): `pipx install "graphifyy[mcp]"` first (the devcontainer has it). It goes to `<hub>.workspace/<name>/.graph/graph.json`. Agents query it through the project's `graph` MCP server before opening files, so they read less code. `/pick` rebuilds it when it is older than 24 hours. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).
+
+### 2.5 Other everyday commands
+- `make doctor [P=shop]`: checks Node, git, `claude`, `gh` and its login, graphify, and for the project its tracker and graph servers, each repo (reachable, cloned, profile approved) and the graph's age. Run it after setup and whenever something looks off.
+- `make connect NAME=sentry URL=https://… [P=shop]`: adds another tool's hosted MCP server (HTTPS only, no keys in the URL) to the project; sign in with `/mcp`.
+- `make security T=SHOP-12`: secret scan of the ticket's diff (plus gitleaks if installed), new high or critical advisories against the base branch's lockfile, and licenses of added dependencies. `/pick` runs it before the compliance agent; evidence goes to `.factory/evidence/<ID>/`.
+- `make ui`: the Factory UI on `http://localhost:<ui.port>` (read-only).
+- `make skills-update [S=valkey]`: shows what changed upstream in the vendored skills; apply it as a reviewed PR.
 
 ## 3. The board (Linear or Jira)
 Sections 3.1–3.3 are for Linear; 3.4 says what differs for Jira.
@@ -169,8 +176,10 @@ Unblocking a ticket after the breaker fired: fix or clarify the ticket, remove `
 ## 8. First-run checklist
 - [ ] `make install && make init && make check` is green
 - [ ] `make add-project` linked your project and cloned its repos; `make projects` lists it
-- [ ] Linear statuses, labels and the ticket template exist (section 3)
+- [ ] `make scan` profiles reviewed, approved and merged; `make graph` built
+- [ ] `make doctor P=<project>` shows no FAIL
+- [ ] Board statuses, labels and the ticket template exist (section 3)
 - [ ] `make claude P=<project>`; `/mcp` shows the tracker connected; `gh auth status` OK
 - [ ] Branch protection on `main` (section 5)
 - [ ] `make wt T=ENG-1 && make wt-clean T=ENG-1` works (use your team key)
-- [ ] Phase 1 is done when, with two linked repos, one real ticket goes Todo → Needs input → Plan review → Ready for dev → linked PRs with green CI → merged, tests written first and checks enforced by the hook (spec section 20). That needs `make add-project`, which is being built.
+- [ ] Phase 1 is done when, with two linked repos, one real ticket goes Todo → Needs input → Plan review → Ready for dev → linked PRs with green CI → merged, tests written first and checks enforced by the hook (spec section 20). Do it once on Linear or Jira, whichever you use.

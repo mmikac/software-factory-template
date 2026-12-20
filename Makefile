@@ -10,7 +10,7 @@ MAKEFLAGS += --no-print-directory
 
 .PHONY: help init add-project projects install lint typecheck test check \
   wt wt-clean claude pick skills-update budget budget-reset \
-  scan graph security ui connect factory-start factory-stop mutation release deploy-staging deploy-prod rollback
+  scan graph security ui connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -100,8 +100,11 @@ security: ## Secret scan, new dependency advisories, licenses of new deps: make 
 ui: ## The Factory UI on http://localhost:<ui.port> (read-only): make ui
 	@scripts/check/node-version.sh
 	@node tools/factory-ui/server/server.ts
-connect: ## [Phase 1, being built] Add another tool as an MCP server for one project
-	$(call todo,Phase 1)
+connect: ## Add a tool to one project as an MCP server: make connect P=<project> NAME=<name> URL=<https://...>
+	@test -n "$(NAME)" -a -n "$(URL)" || { echo "usage: make connect P=<project> NAME=<name> URL=<https://...>"; exit 2; }
+	@p="$$($(RESOLVE))"; node scripts/factory/connect.ts "$$p" "$(NAME)" "$(URL)"
+doctor: ## Smoke test: tools, gh login, projects, repos, profiles, graph: make doctor [P=<project>]
+	@node scripts/factory/doctor.ts "$(P)"
 factory-start: ## [Phase 2] Start the dispatcher
 	$(call todo,Phase 2)
 factory-stop: ## [Phase 2] Stop the dispatcher

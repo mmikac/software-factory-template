@@ -1,22 +1,21 @@
 # Factory TODO
 
-Everything below is **not built yet**. Phases follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
+Phase 1 is built and waits for its end-to-end check on a laptop. Phases 2–4 below are **not built yet**; they follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
 
-## Phase 1: the hub (being built)
-Already built: `make add-project` (tracker, board, every repo with gh checks, compliance, storage, clones), several projects kept apart (`make claude P=`, guard), the P shortcuts (one project; ticket key), Linear and Jira in `/pick` and the agents (Atlassian MCP v2), agents triage / advisor / coder / reviewer, `/pick` for Linear, hooks (guard, Stop check, agent log), budgets + circuit breaker, laptop-level `make init`, interim stack skills, rules, worktrees for the hub's own tickets, devcontainer.
+## Phase 1: the hub (built; to verify on a laptop)
+Built: `make init`, `make add-project` (tracker, board, every repo with gh checks, compliance, storage, clones), several projects kept apart (`make claude P=`, guard), the P shortcuts (one project; ticket key), Linear and Jira in `/pick` and the agents, agents triage / advisor / coder / reviewer / scout / compliance, `make scan` (repo profiles as a hub PR), ticket worktrees in the linked repos with one PR per repo, profile checks in the Stop hook, `make graph` (graphify across a project's repos, served over MCP), vendored official skills (`vendor.lock.json`, `make skills-update`) plus our Hasura, migration and compliance skills, `make security`, the Factory UI (`make ui`), `make connect`, `make doctor`, budgets + circuit breaker, devcontainer.
 
-| Item | Stub / place |
+**Done when** (spec section 20): one real ticket goes from Todo to merged PRs on a real Linear board and on a real Jira board. Not verified yet; these could not be run where the hub was built:
+
+| To verify | How |
 |---|---|
-| `make add-project`: scan and smoke test (board, tracker MCP, every repo, repo safety, compliance and cloning are built) | `make add-project` |
-| Board check in add-project: the `claude` labels and factory statuses exist (needs the tracker connection) | `make add-project` |
-| `scout` agent (sonnet, read-only): repo profiles opened as a PR on the hub (spec 6) | `make scan` |
-| Worktrees of linked repos per ticket, one PR per repo, linked; Stop hook runs the profile `check`; wait for each PR's CI | `scripts/worktree/`, `.claude/hooks/stop-check.sh`, `/pick` 4.2 |
-| Package agents, skills, commands and hooks as a Claude Code plugin so they load in project worktrees | `.claude/` |
-| Code graph: graphify per project across all its repos, with cross-repo contracts (spec 15) | `make graph` |
-| Vendored official skills with `skills.lock` and a `skills/local/` overlay; `make skills-update` (spec 7) | `.claude/skills/` (interim) |
-| `compliance` agent (opus) and `make security` (secret scan, dependency audit, licenses); evidence in PRs (spec 12) | `make security` |
-| Factory UI: the Factory floor, needs attention, usage; project picker (spec 14) | `tools/factory-ui/README.md`, `make ui` |
-| `make connect P=` for extra MCP tools per project | `make connect` |
+| Tracker MCP tool names (Linear's and Atlassian's) match `.claude/settings.json` and the agents | `make claude`, then `/mcp` lists the tools |
+| A real Claude Code session with `--mcp-config`, `--strict-mcp-config`, `--add-dir` | `make claude P=<project>` |
+| The `graph` MCP server inside Claude Code | in a project session, ask an agent to query the graph |
+| The devcontainer image build | open the repo in the devcontainer |
+| A ticket end to end, on Linear and on Jira | `make doctor P=`, then `/pick <ID>` |
+
+Dropped from Phase 1: packaging the factory as a Claude Code plugin. Sessions start in the hub (`make claude`) and reach the project's worktrees through `--add-dir`, so the agents, skills and hooks already load from the hub.
 
 ## Phase 2: hands-off
 | Item | Stub / place |
@@ -26,6 +25,8 @@ Already built: `make add-project` (tracker, board, every repo with gh checks, co
 | GitHub App limited to the linked repos | SETUP.md |
 | `qa` agent: acceptance tests green in each repo's CI, evidence in the PR | add `.claude/agents/qa.md` |
 | `performance` and `docs` agents; diff-based review routing | add `.claude/agents/*.md`; `/pick` |
+| Board check in `add-project` and `doctor`: the `claude` labels and factory statuses exist (needs the tracker adapter) | `scripts/factory/doctor.ts` |
+| Cross-repo contract edges in the graph (GraphQL schema and generated clients, OpenAPI) | `scripts/factory/graph.ts` |
 | SAST; learning loop (rejected plans and requested changes become rules or skill notes, via PR); UI live updates | — |
 
 ## Phase 3: scale

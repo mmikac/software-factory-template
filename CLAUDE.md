@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Rules every agent in this repo follows. This repo is a **software factory**: tickets in the tracker become reviewed, tested PRs through the agents in `.claude/agents/`. It is a pure Claude Code setup: it runs no services and holds no product code. Projects (a tracker board plus their GitHub repos) are linked to it. Full design: `docs/factory/SPEC.md`. Current phase: **Phase 1** (Linear, `/pick` run by hand; triage, advisor, coder, reviewer; the hub build is in progress).
+Rules every agent in this repo follows. This repo is a **software factory**: tickets in the tracker become reviewed, tested PRs through the agents in `.claude/agents/`. It is a pure Claude Code setup: it runs no services and holds no product code. Projects (a tracker board plus their GitHub repos) are linked to it. Full design: `docs/factory/SPEC.md`. Current phase: **Phase 1** (Linear or Jira, `/pick` run by hand; triage, advisor, coder, reviewer, compliance, scout; built, the first real end-to-end ticket is still to run).
 
 ## Non-negotiable
 1. **Done = the repo's checks pass and every acceptance criterion has a test.** The checks are each repo's approved profile `check` commands (`make check T=<ID>`, which the Stop hook runs); tests that need services must pass in the repo's CI on the PR. In the hub itself the check is `make check`, which the Stop hook runs and won't let you finish while it fails.
@@ -38,11 +38,15 @@ Each session is for **one project** (`FACTORY_PROJECT`): its board, its repos, i
 ## Commands (in the hub)
 | Command | What |
 |---|---|
-| `make check` | lint, typecheck and the hub's tests (hooks, budget, init) |
+| `make check` | lint, typecheck and the hub's tests |
 | `make test` / `make lint` / `make typecheck` | the parts of `make check` |
 | `make projects` | list the linked projects |
 | `make wt T=<ID> [R=repo,repo]` / `make wt-clean T=<ID>` | create / remove the ticket's worktrees (one per repo, in the project's workspace) |
 | `make check T=<ID>` | the ticket's repo checks: each changed worktree's approved profile `check` |
+| `make graph P=<p>` | build the project's code graph across its repos |
+| `make security T=<ID>` | secret scan, new vulnerable dependencies, licenses; evidence in `.factory/evidence/<ID>/` |
+| `make doctor [P=<p>]` | check the laptop and the project are set up |
+| `make ui` | the Factory UI (read-only, localhost) |
 | `node scripts/factory/budget.ts check\|fix-round <ID>` | budget and circuit breaker (`/pick` calls it) |
 
 ## Conventions
