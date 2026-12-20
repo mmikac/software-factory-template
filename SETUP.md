@@ -25,7 +25,7 @@ Asks the questions below, checks that `git`, `claude` and `gh` work and that `gh
 
 | Question | Default |
 |---|---|
-| Tracker: `linear` or `jira` (Jira support arrives in Phase 3: the config is written, `/pick` waits) | linear |
+| Tracker: `linear` or `jira` (Jira support is being built in Phase 1: the config is written, `/pick` waits until it lands) | linear |
 | Linear team key (prefix of issue ids, e.g. `ENG`), or Jira site + project key | ENG |
 | Backlog tickets refine-only, code only in the active sprint/cycle | yes |
 | Tickets in parallel (Phase 2 dispatcher) | 2 |

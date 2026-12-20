@@ -297,6 +297,7 @@ interface TrackerAdapter {
 - **Auth: the tracker's MCP server**, connected per project by `make add-project`; you sign in once. The UI shows the tickets the factory has worked on (from its run log) and links out to the tracker; an API key in `.env` is optional, only for a full board view in the UI.
 - **Statuses:** `Todo`, `Needs input`, `Plan review`, `Ready for dev`, `In progress`, `In review`, `Done`, `Released`, mapped to the board's names in config.
 - **Labels:** `claude` (eligible), `claude-working` (lock), `claude-blocked` (breaker fired), `repo:<name>` (routing).
+- **Linear and Jira from Phase 1:** each project picks one. Linear through its hosted MCP server; Jira through Atlassian's hosted MCP server (sign in with `/mcp`). `/pick` and the agents use whichever tracker's tools the project has; Jira sprints play the role of Linear cycles, and the board's workflow statuses are mapped to the factory statuses in `project.yaml`.
 - **Ticket template:** Context, Acceptance criteria, Questions, Plan (per repo), Test cases, Compliance, Done when.
 - **GitHub adapter** (`scripts/factory/github/`): branches, PRs, checks and reviews per linked repo, via `gh` (Phase 1) or a GitHub App installed only on the linked repos (Phase 2). Branches are `<branch_prefix><ticket-id>` in every repo.
 
@@ -437,16 +438,16 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 ## 20. Rollout phases and their acceptance criteria
 
 ### Phase 1: the hub, one ticket end to end (build now)
-Hub with `make init` (Linear, GitHub repos, compliance, S3 provider), scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents triage / scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop running profile checks, agent log), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (board, ticket detail, needs attention, usage & projects), `/pick` run by hand, devcontainer.
-**Done when:** with two linked repos on different setups, both profiles are approved, and one real ticket that touches both goes Todo → Needs input → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced by the hook, every step visible in the UI, and no factory file committed into either repo.
+Hub with `make init` (Linear **or Jira**, GitHub repos, compliance, S3 provider), scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents triage / scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop running profile checks, agent log), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (board, ticket detail, needs attention, usage & projects), `/pick` run by hand, devcontainer.
+**Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced by the hook, every step visible in the UI, and no factory file committed into either repo.
 
 ### Phase 2: hands-off
 Dispatcher (launchd/systemd) across projects, GitHub App, qa / performance / docs agents, SAST, `e2e`, learning loop, UI live updates.
 **Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR.
 
 ### Phase 3: scale
-Jira adapter, parallel tickets without collisions, mutation tests, coverage threshold, nightly regression, weekly report, more skill packs.
-**Done when:** 2+ tickets run in parallel, and the same flow works with `tracker: jira`.
+Parallel tickets without collisions, mutation tests, coverage threshold, nightly regression, weekly report, more skill packs.
+**Done when:** 2+ tickets run in parallel without collisions.
 
 ### Phase 4: release
 Release agent, changelogs and tags, staging deploy, smoke tests, production gate, health watch + auto-rollback.
@@ -468,6 +469,7 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 | Object storage | S3-compatible, provider per project (skill knowledge only) |
 | Services | None in the factory: the stack is skills; each repo's checks and CI run its services |
 | Hub runtime | Node 24.9+ (TypeScript scripts run by type stripping); versions inside project repos are theirs |
+| Jira | In Phase 1, next to Linear (moved from Phase 3) |
 | Tracker auth | The tracker's MCP server, signed in once per project; an API key is optional (full board view in the UI) |
 | Sandbox | devcontainer with a firewall for unattended runs; no Docker |
 | Lint | `any` and unused variables are errors |
@@ -475,7 +477,6 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 
 | Open | Default |
 |---|---|
-| Jira working before Phase 3? | No: init writes Jira config, the adapter comes in Phase 3 |
 | Compliance agent model | opus (evidence quality); revisit after cost data |
 | Dispatcher on a timer or by hand | Timer (Phase 2) |
 | Hosting and release cadence | Needed for Phase 4 |

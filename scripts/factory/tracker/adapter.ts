@@ -1,6 +1,6 @@
 // TODO(Phase 2): tracker adapter used by the dispatcher (docs/factory/SPEC.md section 5.1).
 // Agents don't use this: they talk to the tracker through its MCP server.
-// Linear adapter: Phase 2. Jira adapter: Phase 3.
+// Linear and Jira adapters: Phase 2 (agents use either tracker's MCP server from Phase 1).
 
 export type FactoryStatus =
   | 'todo'

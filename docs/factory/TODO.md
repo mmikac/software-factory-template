@@ -17,12 +17,13 @@ Already built: agents triage / advisor / coder / reviewer, `/pick` for Linear, h
 | `compliance` agent (opus) and `make security` (secret scan, dependency audit, licenses); evidence in PRs (spec 12) | `make security` |
 | Factory UI: the Factory floor, needs attention, usage; project picker (spec 14) | `tools/factory-ui/README.md`, `make ui` |
 | `make connect P=` for extra MCP tools per project | `make connect` |
+| **Jira** next to Linear: Atlassian MCP connection per project, `/pick` and agents with Jira tools, sprints for cycles, status mapping, SETUP for Jira | `.mcp.json`, `.claude/commands/pick.md`, `.claude/agents/*.md`, SETUP.md |
 
 ## Phase 2: hands-off
 | Item | Stub / place |
 |---|---|
 | Dispatcher across projects (no LLM in the loop; locks, worktrees, `claude -p "/pick <ID>"` in the devcontainer); start at login (launchd / systemd) | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |
-| Tracker adapter interface + Linear adapter for the dispatcher and UI | `scripts/factory/tracker/adapter.ts` |
+| Tracker adapter interface + Linear and Jira adapters for the dispatcher and UI | `scripts/factory/tracker/adapter.ts` |
 | GitHub App limited to the linked repos | SETUP.md |
 | `qa` agent: acceptance tests green in each repo's CI, evidence in the PR | add `.claude/agents/qa.md` |
 | `performance` and `docs` agents; diff-based review routing | add `.claude/agents/*.md`; `/pick` |
@@ -31,7 +32,6 @@ Already built: agents triage / advisor / coder / reviewer, `/pick` for Linear, h
 ## Phase 3: scale
 | Item | Stub / place |
 |---|---|
-| Jira adapter (`tracker: jira`) + Atlassian MCP; `make init` already writes the Jira config | `scripts/factory/tracker/adapter.ts`, `.mcp.json` |
 | Parallel tickets without collisions (`dispatcher.max_concurrency`) | dispatcher |
 | Mutation tests and a coverage threshold on changed code, through each repo's profile | `make mutation` |
 | Nightly regression: the repos' full suites in their own CI; failures become tickets | dispatcher |

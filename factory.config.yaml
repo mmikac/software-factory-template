@@ -10,7 +10,7 @@ tracker: linear            # linear | jira, through the tracker's MCP server
 linear:
   team: ENG                # your Linear team KEY (the prefix of issue ids, e.g. ENG-123)
 
-jira:                      # (Phase 3)
+jira:                      # (Phase 1, being built)
   site: example.atlassian.net
   project: ENG
 
