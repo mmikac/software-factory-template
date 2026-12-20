@@ -3,7 +3,7 @@
 Everything below is **not built yet**. Phases follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
 
 ## Phase 1: the hub (being built)
-Already built: `make add-project` (tracker, board, every repo with gh checks, compliance, storage, clones), several projects kept apart (`make claude P=`, guard), the P shortcuts (one project; ticket key), agents triage / advisor / coder / reviewer, `/pick` for Linear, hooks (guard, Stop check, agent log), budgets + circuit breaker, laptop-level `make init`, interim stack skills, rules, worktrees for the hub's own tickets, devcontainer.
+Already built: `make add-project` (tracker, board, every repo with gh checks, compliance, storage, clones), several projects kept apart (`make claude P=`, guard), the P shortcuts (one project; ticket key), Linear and Jira in `/pick` and the agents (Atlassian MCP v2), agents triage / advisor / coder / reviewer, `/pick` for Linear, hooks (guard, Stop check, agent log), budgets + circuit breaker, laptop-level `make init`, interim stack skills, rules, worktrees for the hub's own tickets, devcontainer.
 
 | Item | Stub / place |
 |---|---|
@@ -17,7 +17,6 @@ Already built: `make add-project` (tracker, board, every repo with gh checks, co
 | `compliance` agent (opus) and `make security` (secret scan, dependency audit, licenses); evidence in PRs (spec 12) | `make security` |
 | Factory UI: the Factory floor, needs attention, usage; project picker (spec 14) | `tools/factory-ui/README.md`, `make ui` |
 | `make connect P=` for extra MCP tools per project | `make connect` |
-| **Jira** next to Linear: Atlassian MCP connection per project, `/pick` and agents with Jira tools, sprints for cycles, status mapping, SETUP for Jira | `.mcp.json`, `.claude/commands/pick.md`, `.claude/agents/*.md`, SETUP.md |
 
 ## Phase 2: hands-off
 | Item | Stub / place |

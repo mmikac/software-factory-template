@@ -29,7 +29,9 @@ export const STORAGE = ['aws', 'r2', 'spaces', 'hetzner', 'minio', 'other', 'non
 
 export const MCP_SERVERS: Record<Tracker, { name: string; url: string }> = {
   linear: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
-  jira: { name: 'atlassian', url: 'https://mcp.atlassian.com/v1/mcp/authv2' },
+  // v2 is Atlassian's recommended endpoint; tools=all lists every tool by name up front
+  // (instead of on-demand discovery), so the agents' fixed tool lists keep working.
+  jira: { name: 'atlassian', url: 'https://mcp.atlassian.com/v2/mcp?tools=all' },
 };
 
 export interface RepoAnswer {

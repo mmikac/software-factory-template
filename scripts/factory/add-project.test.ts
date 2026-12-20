@@ -104,7 +104,7 @@ test('a Jira project gets the Atlassian MCP server', () => {
     assert.deepEqual(proj.board, { site: 'acme.atlassian.net', project: 'OPS' });
     assert.deepEqual(proj.keys, ['OPS']);
     const mcp = JSON.parse(readFileSync(path.join(res.dir, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, { url: string }> };
-    assert.equal(mcp.mcpServers.atlassian.url, 'https://mcp.atlassian.com/v1/mcp/authv2');
+    assert.equal(mcp.mcpServers.atlassian.url, 'https://mcp.atlassian.com/v2/mcp?tools=all');
   } finally {
     delete process.env.FACTORY_WORKSPACE;
   }

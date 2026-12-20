@@ -4,7 +4,7 @@ One-time setup of the factory hub on your laptop (Phase 1: Linear, `/pick` by ha
 
 The hub is a pure Claude Code setup. It runs no services and is never installed into your projects: you link a board and your GitHub repos to it. Each repo's own checks and CI stay as they are.
 
-> **Hub build in progress.** Built: `make add-project`, several projects kept apart, project shortcuts. Being built: Jira in `/pick`, the scout and repo profiles, worktrees in the linked repos, the code graph, the Factory UI.
+> **Hub build in progress.** Built: `make add-project`, several projects kept apart, project shortcuts, Linear and Jira in `/pick`. Being built: the scout and repo profiles, worktrees in the linked repos, the code graph, the Factory UI.
 
 ## 1. Prerequisites
 - Git and GNU Make.
@@ -38,7 +38,7 @@ Run it once for each project; there's no limit on projects or repos. It asks:
 | Question | Example |
 |---|---|
 | Project name | `shop` |
-| Tracker: `linear` or `jira` (Jira in `/pick` is being built) | linear |
+| Tracker: `linear` or `jira` | linear |
 | Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` + `SHOP` |
 | Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
 | Compliance beyond OWASP: gdpr, soc2-iso27001, pci-dss, hipaa | `gdpr` |
@@ -51,7 +51,9 @@ It checks each repo with your `gh` login (reachable, default branch, branch prot
 - `make projects` lists them. A session never sees another project's files: the guard blocks them.
 - Being built: `make scan` (repo profiles), `make graph` (code graph), the smoke test.
 
-## 3. Linear
+## 3. The board (Linear or Jira)
+Sections 3.1–3.3 are for Linear; 3.4 says what differs for Jira.
+
 ### 3.1 Workflow statuses
 In *Team settings → Workflow*, create these statuses (names must match `statuses` in `factory.config.yaml`; rename there if yours differ):
 
@@ -100,13 +102,20 @@ All acceptance criteria are covered by tests, the PRs' CI is green, and the PRs 
 
 Good factory tickets are small (one PR per repo), with observable acceptance criteria.
 
+### 3.4 Jira
+- **Statuses:** add the same statuses to the project's workflow (names as in `statuses`, or map yours with a `statuses:` block in `projects/<name>/project.yaml`). The factory moves tickets with **transitions**, so the workflow must allow: Todo → Needs input; Needs input → Plan review; Plan review → Needs input; Ready for dev → In progress; In progress → Needs input / In review; In review → Done. The simplest is to let every status transition to every other ("All" transitions).
+- **Labels:** nothing to create; Jira labels are free text. The factory uses `claude`, `claude-working` and `claude-blocked`.
+- **Sprints:** use a Scrum board. Tickets in an open sprint can be coded; tickets with no sprint (backlog) are refined only, while `code_only_in_active_sprint` is true.
+- **Template:** Jira has no built-in description templates; paste the template from 3.3 into new factory tickets (or use your team's template app).
+- **Sign-in:** Atlassian's MCP server (`https://mcp.atlassian.com/v2/mcp?tools=all`); `/mcp` in Claude Code opens the browser sign-in. Your Atlassian admin may need to allow the Atlassian MCP server for the site.
+
 ## 4. MCP and auth
 ### 4.1 Tracker (MCP sign-in)
-Each project's `.mcp.json` connects its tracker's hosted MCP server: Linear (`https://mcp.linear.app/mcp`) or Atlassian for Jira (`https://mcp.atlassian.com/v1/mcp/authv2`). Start Claude Code for the project (`make claude P=<project>`), run `/mcp` and sign in in the browser. Claude Code keeps the sign-in; everything the factory does in Linear shows up as you.
+Each project's `.mcp.json` connects its tracker's hosted MCP server: Linear (`https://mcp.linear.app/mcp`) or Atlassian for Jira (`https://mcp.atlassian.com/v2/mcp?tools=all`). Start Claude Code for the project (`make claude P=<project>`), run `/mcp` and sign in in the browser. Claude Code keeps the sign-in; everything the factory does in Linear shows up as you.
 
 For headless runs (`claude -p`, the Phase 2 dispatcher) sign in once interactively in the same environment first; the devcontainer keeps Claude Code's config in a volume, so sign in once inside it.
 
-Check the tool names with `/mcp`: `.claude/settings.json` pre-allows `mcp__linear__list_issues`, `get_issue`, `list_comments`, `create_comment`, `update_issue`, `create_issue`, `list_issue_statuses`, `list_issue_labels`, `list_cycles`, `list_teams`, `get_team`. If Linear renames a tool, update `settings.json` and the `tools:` lines in `.claude/agents/*.md`.
+Check the tool names with `/mcp`: `.claude/settings.json` pre-allows `mcp__linear__list_issues`, `get_issue`, `list_comments`, `create_comment`, `update_issue`, `create_issue`, `list_issue_statuses`, `list_issue_labels`, `list_cycles`, `list_teams`, `get_team`. For Jira it pre-allows `mcp__atlassian__` `getAccessibleAtlassianResources`, `atlassianUserInfo`, `searchJiraIssuesUsingJql`, `getJiraIssue`, `addCommentToJiraIssue`, `editJiraIssue`, `createJiraIssue`, `createJiraIssueLink`, `getTransitionsForJiraIssue`, `transitionJiraIssue`, `getJiraProjectIssueTypesMetadata`, `getVisibleJiraProjects`, `lookupJiraAccountId`. If a tracker renames a tool, update `settings.json` and the `tools:` lines in `.claude/agents/*.md`.
 
 **Optional API key:** `LINEAR_API_KEY` in `.env` (gitignored, never read by agents) lets the Factory UI show the full board. Nothing else needs it.
 

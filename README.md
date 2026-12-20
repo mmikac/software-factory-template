@@ -1,6 +1,6 @@
 # software-factory-template
 
-A **software factory hub**: a pure Claude Code setup that turns tickets on your Linear or Jira board (Jira support is being built) into reviewed, tested pull requests in your GitHub repos. It runs locally on each developer's laptop, runs no services, and is never installed into your projects: you link a board and any number of repos to it.
+A **software factory hub**: a pure Claude Code setup that turns tickets on your Linear or Jira board into reviewed, tested pull requests in your GitHub repos. It runs locally on each developer's laptop, runs no services, and is never installed into your projects: you link a board and any number of repos to it.
 
 - **Design:** [`docs/factory/SPEC.md`](docs/factory/SPEC.md)
 - **Set up:** [`SETUP.md`](SETUP.md) (`make init`)

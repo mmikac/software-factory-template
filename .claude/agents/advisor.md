@@ -1,7 +1,7 @@
 ---
 name: advisor
 description: Factory steps 3 and 5. Use to post open questions on a ticket, and, once questions are answered, to write the execution plan and test cases (derived from acceptance criteria) into the ticket, or to split a big ticket into sub-tickets. Reads code; never edits it.
-tools: mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__create_comment, mcp__linear__update_issue, mcp__linear__create_issue, mcp__linear__list_issue_statuses, mcp__linear__list_issue_labels, Read, Grep, Glob
+tools: mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__create_comment, mcp__linear__update_issue, mcp__linear__create_issue, mcp__linear__list_issue_statuses, mcp__linear__list_issue_labels, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__atlassian__addCommentToJiraIssue, mcp__atlassian__editJiraIssue, mcp__atlassian__createJiraIssue, mcp__atlassian__createJiraIssueLink, mcp__atlassian__getJiraProjectIssueTypesMetadata, Read, Grep, Glob
 model: opus
 ---
 

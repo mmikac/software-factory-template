@@ -93,6 +93,8 @@ ALLOWED_DOMAINS=(
     # Tracker: Linear API (dispatcher) and Linear MCP server (agents)
     "api.linear.app"
     "mcp.linear.app"
+    "mcp.atlassian.com"
+    "api.atlassian.com"
 )
 # Optional first argument: path to the extra-domains file (devcontainer.json passes it).
 EXTRA_FILE="${1:-}"
