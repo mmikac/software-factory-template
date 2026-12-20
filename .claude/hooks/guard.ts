@@ -21,7 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { projectOfPath } from '../../scripts/factory/paths.ts';
+import { projectOfPath, projectWorkspace } from '../../scripts/factory/paths.ts';
 
 /** The fields of Claude Code's PreToolUse hook input that the guard reads. */
 export interface HookInput {
@@ -161,7 +161,8 @@ function isInside(p: string, root: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-function checkRm(args: string[], root: string, cwd: string): void {
+/** rm -r may also work inside a ticket worktree's repo (ticketTrees/<TICKET>/<repo>/...), never on the folders themselves. */
+function checkRm(args: string[], root: string, cwd: string, ticketTrees = ''): void {
   const flags = args.filter((a) => a.startsWith('-')).join('');
   if (!/r|R|recursive/.test(flags)) return;
   for (const target of args.filter((a) => !a.startsWith('-'))) {
@@ -169,7 +170,9 @@ function checkRm(args: string[], root: string, cwd: string): void {
       block(`rm -r on '${target}' is not allowed.`);
     }
     const abs = path.resolve(cwd, target);
-    if (!isInside(abs, root) || abs === root) block(`rm -r outside (or of) the worktree is not allowed: ${target}`);
+    // Inside <ticketTrees>/<TICKET>/<repo>/..., at least one level below the repo folder.
+    const inTicketTree = !!ticketTrees && isInside(abs, ticketTrees) && path.relative(ticketTrees, abs).split(path.sep).length >= 3;
+    if ((!isInside(abs, root) && !inTicketTree) || abs === root) block(`rm -r outside (or of) the worktree is not allowed: ${target}`);
     if (abs === path.join(root, '.git') || abs.startsWith(path.join(root, '.git') + path.sep)) block('removing .git is not allowed.');
   }
 }
@@ -200,7 +203,7 @@ function checkBash(command: string, { root, cwd, agentType, project, env }: Bash
         block(`the ${agentType} agent is read-only; gh ${words.slice(1, 3).join(' ')} is not allowed.`);
       }
     } else if (cmd === 'rm') {
-      checkRm(words.slice(1), root, cwd);
+      checkRm(words.slice(1), root, cwd, project ? path.join(projectWorkspace(root, project, env), '.worktrees') : '');
     } else if (cmd === 'docker' || cmd === 'docker-compose') {
       checkDocker(words);
     } else if (cmd === 'make') {
@@ -268,7 +271,14 @@ export function evaluate(input: HookInput, env: NodeJS.ProcessEnv = process.env)
   } else if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     if (READ_ONLY_AGENTS.has(agentType)) block(`the ${agentType} agent is read-only.`);
     const target = path.resolve(cwd, String(ti.file_path ?? ti.notebook_path ?? ''));
-    if (!isInside(target, root)) block(`editing files outside this worktree is not allowed: ${target}`);
+    const ticketTrees = project ? path.join(projectWorkspace(root, project, env), '.worktrees') : '';
+    if (!isInside(target, root) && !(ticketTrees && isInside(target, ticketTrees) && target !== ticketTrees)) {
+      block(
+        project
+          ? `edit only the hub or this project's ticket worktrees (${ticketTrees}/<TICKET>/<repo>), not: ${target}. The clones are read-only; run make wt T=<ID> for a worktree.`
+          : `editing files outside this worktree is not allowed: ${target}`,
+      );
+    }
     if (isSecretEnvFile(target)) block('.env files are never written by agents.');
     if (/[\\/]\.factory[\\/](budget|stop-hook)[\\/]/.test(target)) {
       block('budget and circuit-breaker state is managed only by scripts/factory/budget.ts.');

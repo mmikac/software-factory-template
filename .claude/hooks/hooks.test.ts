@@ -133,6 +133,25 @@ test('a session for one project never reaches another project', () => {
   assert.equal(bash('cat projects/crm/project.yaml').code, 0, 'no project set: hub session');
 });
 
+test('a project session edits only its ticket worktrees, never the clones', () => {
+  const ws = mkdtempSync(path.join(tmpdir(), 'guard-ws-'));
+  const asShop = (input: Record<string, unknown>): number | null =>
+    spawnSync('node', [guard], {
+      input: JSON.stringify({ cwd: repo, ...input }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_PROJECT: 'shop', FACTORY_WORKSPACE: ws },
+      encoding: 'utf8',
+    }).status;
+  const edit = (file_path: string) => asShop({ tool_name: 'Edit', tool_input: { file_path } });
+  const rm = (command: string) => asShop({ tool_name: 'Bash', tool_input: { command } });
+  assert.equal(edit(path.join(ws, 'shop/.worktrees/SHOP-1/api/src/a.ts')), 0, 'ticket worktree');
+  assert.equal(edit(path.join(ws, 'shop/api/src/a.ts')), 2, 'clone is read-only');
+  assert.equal(edit(path.join(ws, 'shop/.worktrees/SHOP-1/ticket.json')), 0, 'ticket folder file is inside .worktrees');
+  assert.equal(edit('/etc/hosts'), 2, 'outside');
+  assert.equal(rm(`rm -rf ${ws}/shop/.worktrees/SHOP-1/api/dist`), 0, 'build output inside a worktree');
+  assert.equal(rm(`rm -rf ${ws}/shop/.worktrees/SHOP-1/api`), 2, 'the worktree itself');
+  assert.equal(rm(`rm -rf ${ws}/shop/api/dist`), 2, 'inside a clone');
+});
+
 test('agents may not start Claude for a project', () => {
   for (const c of ['make claude P=shop', 'make pick T=SHOP-1', 'scripts/factory/claude.sh shop', 'bash scripts/factory/pick.sh SHOP-1']) {
     assert.equal(bash(c).code, 2, c);

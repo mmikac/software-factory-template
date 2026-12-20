@@ -34,21 +34,31 @@ test: ## Self-tests: hooks, budget, init, projects, add-project
 	@scripts/check/node-version.sh
 	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts
 
-check: ## Everything above. The Stop hook runs this when working on the hub itself.
+check: ## Hub: lint, typecheck, test. With T=<ID>: that ticket's repo checks (from the profiles)
+ifneq ($(T),)
+	@p="$$($(RESOLVE) --ticket "$(T)")"; node scripts/factory/workspace.ts check "$$p" "$(T)"
+else
 	@echo "== check =="
 	$(MAKE) lint
 	$(MAKE) typecheck
 	$(MAKE) test
 	@echo "== check passed =="
+endif
 
-# ---- Worktrees (of this hub repo, for hub tickets) ----------------------------
-wt: ## Create a worktree on its own branch: make wt T=<TICKET-ID>
-	@test -n "$(T)" || { echo "usage: make wt T=<TICKET-ID>"; exit 2; }
-	scripts/worktree/create.sh "$(T)"
+# ---- Ticket worktrees ------------------------------------------------------------
+# In a project: one worktree per repo the ticket touches, in the project's workspace.
+# With no project linked: a worktree of this hub repo (tickets on the hub itself).
+RESOLVE = node scripts/factory/projects.ts resolve $(if $(P),--project "$(P)")
 
-wt-clean: ## Remove a worktree (branch kept): make wt-clean T=<TICKET-ID> [FORCE=1]
-	@test -n "$(T)" || { echo "usage: make wt-clean T=<TICKET-ID>"; exit 2; }
-	scripts/worktree/clean.sh "$(T)"
+wt: ## Ticket worktrees: make wt T=<ID> [P=<project>] [R=repo,repo] (default: every repo)
+	@test -n "$(T)" || { echo "usage: make wt T=<TICKET-ID> [P=<project>] [R=repo,repo]"; exit 2; }
+	@p="$$($(RESOLVE) --ticket "$(T)" --allow-none)"; \
+	if [ -n "$$p" ]; then node scripts/factory/workspace.ts wt "$$p" "$(T)" "$(R)"; else scripts/worktree/create.sh "$(T)"; fi
+
+wt-clean: ## Remove a ticket's worktrees (branches kept): make wt-clean T=<ID> [P=<project>] [FORCE=1]
+	@test -n "$(T)" || { echo "usage: make wt-clean T=<TICKET-ID> [P=<project>] [FORCE=1]"; exit 2; }
+	@p="$$($(RESOLVE) --ticket "$(T)" --allow-none)"; \
+	if [ -n "$$p" ]; then node scripts/factory/workspace.ts wt-clean "$$p" "$(T)" $(if $(FORCE),--force); else scripts/worktree/clean.sh "$(T)"; fi
 
 # ---- Factory -------------------------------------------------------------------
 add-project: ## Link a project: tracker + board, every GitHub repo, compliance (ARGS="--answers f.json")

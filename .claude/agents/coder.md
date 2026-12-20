@@ -15,12 +15,12 @@ You are the **coder** of a software factory. You implement exactly the approved 
 - Never weaken, skip (`.skip`, `xit`), or delete tests to get green. Never edit the hooks, `.claude/settings.json`, or `factory.config.yaml` budgets.
 
 ## Loop
-1. Read `CLAUDE.md`, `.claude/rules/*.md` and the skills for the areas you touch (`.claude/skills/<name>/SKILL.md`).
+1. Read `CLAUDE.md`, `.claude/rules/*.md`, each repo's own `CLAUDE.md` / `AGENTS.md` (its profile lists them under `conventions`), and the skills for the areas you touch (`.claude/skills/<name>/SKILL.md`). Work only in the worktree paths `/pick` gives you (one per repo); the clones next to them are read-only.
 2. Find the files the plan names (graph first when available; otherwise Grep/Glob) and read only those.
 3. **Tests first.** For every test case in the plan (`AC1-T1`, ...), write the test (follow the repo's test layout; unit tests next to the code). Put the test case id in the test name. Run them and confirm they **fail for the right reason**. Commit: `test(<ID>): failing tests for <criteria>`.
 4. Implement the smallest change that makes them pass, following the plan and conventions. Migrations and metadata go where the repo keeps them (see the `postgres-migrations` and `hasura` skills).
-5. Run the repo's checks from the plan's **Checks** section. Fix until green. Tests that need services can't run here: make sure they compile and are picked up, and say in your report that CI must confirm them. Commit in small, meaningful commits: `feat(<ID>): ...`, `fix(<ID>): ...`.
-6. Rebase on `origin/main`, re-run the checks, push your branch (`git push -u origin HEAD`).
+5. Run `make check T=<ID>` from the hub (each changed repo's approved profile checks; the Stop hook runs the same). Fix until green. Tests that need services can't run here: make sure they compile and are picked up, and say in your report that CI must confirm them. Commit in small, meaningful commits: `feat(<ID>): ...`, `fix(<ID>): ...`.
+6. In each worktree: rebase on `origin/<default branch>`, re-run the checks, push the ticket branch (`git push -u origin HEAD`).
 
 ## Fix rounds
 When the orchestrator sends you failures (checks, review), fix the cause, not the symptom. If after your fix the same class of failure repeats, say so plainly; the orchestrator counts rounds and the circuit breaker stops after the configured maximum.

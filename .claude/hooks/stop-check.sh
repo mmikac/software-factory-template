@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stop hook: Claude may only finish when `make check` passes.
+# Stop hook: Claude may only finish when the checks pass: `make check` for the hub,
+# or the profile checks of each changed ticket worktree in a project session.
 #
 # - Exit 0: allow the stop.
 # - Exit 2: block the stop; stderr goes back to Claude, which must fix it.
@@ -39,15 +40,24 @@ if (( rounds > max_rounds )); then
 fi
 
 log="$state_dir/${session:-unknown}.log"
-if make check >"$log" 2>&1; then
+# A project session checks the ticket worktrees it changed (each repo's approved
+# profile `check`); a hub session checks the hub itself.
+if [[ -n "${FACTORY_PROJECT:-}" ]]; then
+  what="the repo checks"
+  check_cmd=(node scripts/factory/workspace.ts check "$FACTORY_PROJECT")
+else
+  what="make check"
+  check_cmd=(make check)
+fi
+if "${check_cmd[@]}" >"$log" 2>&1; then
   rm -f "$counter" "$log"
   exit 0
 fi
 
 {
-  echo "make check FAILED (round $rounds of $max_rounds). Fix the cause, then finish again."
+  echo "$what FAILED (round $rounds of $max_rounds). Fix the cause, then finish again."
   echo "Do not weaken, skip or delete tests to make this pass."
-  echo "--- last 80 lines of make check ---"
+  echo "--- last 80 lines of $what ---"
   tail -n 80 "$log"
 } >&2
 exit 2
