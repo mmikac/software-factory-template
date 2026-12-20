@@ -57,7 +57,7 @@ factory-hub/
 ├── factory.config.yaml          # Hub settings: budgets, models, statuses, labels, UI
 ├── projects/
 │   └── <project>/
-│       ├── project.yaml         # Board, repos, routing, compliance (written by make init / add-project)
+│       ├── project.yaml         # Tracker, board, keys, repos, compliance (written by make add-project)
 │       ├── .mcp.json            # This project's tracker MCP + its graph's MCP
 │       └── profiles/<repo>.yaml # Repo profile from the scout, approved by PR (section 6)
 ├── .claude/                     # Loaded into every agent session, whatever repo it works in
@@ -159,7 +159,7 @@ A hub holds any number of projects (for example 5), worked on independently. Eve
 | Tickets | That project's own board; the factory takes tickets only from it |
 | Tracker connection | Its own MCP connection, named after the project (two Linear or Jira workspaces are two connections) |
 | Profiles, budgets, metrics, runs | `projects/<project>/` and `.factory/<project>/` |
-| Claude Code session and memory | `make claude P=<project>` starts Claude Code in that project's folder with that project's `.mcp.json`; Claude Code keeps memory per folder, so it is separate too |
+| Claude Code session | `make claude P=<project>` starts Claude Code in the hub with only that project's MCP servers (`--strict-mcp-config`) and workspace (`--add-dir`), and sets `FACTORY_PROJECT`, which the guard uses to block every path of another project. Claude Code's own auto-memory is per working folder, so it is shared at hub level: project facts belong in the project's files and tracker, not in memory |
 | Edits | The guard hook blocks reads and edits outside the current project's folder |
 
 Shared by all projects: only the factory itself (agents, skills, rules, hooks) and the default budgets. The UI has a project picker and a Factory floor per project. In Phase 2 the dispatcher runs each ticket in its own project's folder.
@@ -407,7 +407,8 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 |---|---|
 | `init` / `add-project` | Everything the factory needs: tracker MCP, board, you, every repo, compliance; scan; build the project's graph; smoke test |
 | `connect P=<project>` | Add another tool as an MCP server for one project |
-| `claude P=<project>` / `pick P=<project> T=<ID>` | Claude Code in that project's folder, with only its tracker and graph / headless budgeted `/pick` |
+| `claude P=<project>` / `pick P=<project> T=<ID>` | Claude Code for one project, with only its tracker and graph / headless budgeted `/pick`. Shortcuts: `P` is optional with one project, and a ticket key finds its project (`make pick T=SHOP-12`) |
+| `projects` | List the linked projects |
 | `scan [R=<repo>]` | Re-run the scout; opens a profiles PR |
 | `graph` | Rebuild the code graph |
 | `wt T=<ID>` / `wt-clean T=<ID>` | Worktrees for every repo the ticket touches / remove them |

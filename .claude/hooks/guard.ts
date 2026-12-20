@@ -10,6 +10,8 @@
 //   - destructive commands that reach outside this worktree
 //     (rm -rf on paths outside the project); Docker, which the factory never uses
 //   - Edit/Write outside this worktree, and reading .env files
+//   - with FACTORY_PROJECT set (make claude P=...), any tool reaching another
+//     project's folder (projects/<other>/ or the workspace's <other>/)
 // And, when Claude Code reports which subagent is calling (agent_type), keeps
 // the read-only roles (triage, advisor, reviewer) to read-only shell commands.
 //
@@ -19,6 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { projectOfPath } from '../../scripts/factory/paths.ts';
 
 /** The fields of Claude Code's PreToolUse hook input that the guard reads. */
 export interface HookInput {
@@ -28,6 +31,8 @@ export interface HookInput {
     command?: string;
     file_path?: string;
     notebook_path?: string;
+    /** Glob and Grep. */
+    path?: string;
   };
   /** Set by Claude Code when a subagent makes the call. */
   agent_type?: string;
@@ -37,6 +42,15 @@ interface BashContext {
   root: string;
   cwd: string;
   agentType: string;
+  /** FACTORY_PROJECT: the one project this session may touch ("" = the hub itself). */
+  project: string;
+  env: NodeJS.ProcessEnv;
+}
+
+/** The other project a path belongs to, when the session is for `project`; else undefined. */
+function otherProject(p: string, hub: string, project: string, env: NodeJS.ProcessEnv): string | undefined {
+  const owner = projectOfPath(p, hub, env);
+  return owner && owner !== project ? owner : undefined;
 }
 
 const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['triage', 'advisor', 'reviewer']);
@@ -164,7 +178,7 @@ function checkDocker(words: string[]): void {
   block(`${words[0]} is not allowed: the factory runs no services. Each project repo's own setup and CI run them.`);
 }
 
-function checkBash(command: string, { root, cwd, agentType }: BashContext): void {
+function checkBash(command: string, { root, cwd, agentType, project, env }: BashContext): void {
   const readOnlyAgent = READ_ONLY_AGENTS.has(agentType);
   for (const words of splitCommands(command)) {
     if (!words.length) continue;
@@ -207,8 +221,14 @@ function checkBash(command: string, { root, cwd, agentType }: BashContext): void
         block('find with -delete/-exec is not allowed for read-only agents.');
       }
     }
-    if (words.some((w) => /with-env\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick'))) {
-      block('starting Claude with the tracker credentials (make claude / make pick / with-env.sh) is for humans; it could expose the keys.');
+    if (words.some((w) => /(with-env|claude|pick)\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick'))) {
+      block('starting Claude for a project (make claude / make pick and their scripts) is for humans; it could expose the keys or cross projects.');
+    }
+    if (project) {
+      for (const w of words.slice(1)) {
+        const other = otherProject(path.resolve(cwd, w.replace(/^[^=]*=/, '')), root, project, env);
+        if (other) block(`this session is for project ${project}; '${w}' belongs to project ${other}. Start Claude Code for that project instead.`);
+      }
     }
     const runsBudgetScript = cmd === 'node' && BUDGET_SCRIPT.test(words[1] ?? '');
     if (runsBudgetScript && words[2] === 'reset') block("only a human resets a ticket's budget / circuit breaker.");
@@ -234,9 +254,17 @@ export function evaluate(input: HookInput, env: NodeJS.ProcessEnv = process.env)
   const agentType = input.agent_type ?? '';
   const tool = input.tool_name ?? '';
   const ti = input.tool_input ?? {};
+  const project = env.FACTORY_PROJECT ?? '';
+
+  // One project per session: no tool may reach another project's files.
+  const filePath = ti.file_path ?? ti.notebook_path ?? ti.path;
+  if (project && filePath) {
+    const other = otherProject(path.resolve(cwd, String(filePath)), root, project, env);
+    if (other) block(`this session is for project ${project}; ${filePath} belongs to project ${other}. Start Claude Code for that project instead.`);
+  }
 
   if (tool === 'Bash') {
-    checkBash(String(ti.command ?? ''), { root, cwd, agentType });
+    checkBash(String(ti.command ?? ''), { root, cwd, agentType, project, env });
   } else if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     if (READ_ONLY_AGENTS.has(agentType)) block(`the ${agentType} agent is read-only.`);
     const target = path.resolve(cwd, String(ti.file_path ?? ti.notebook_path ?? ''));

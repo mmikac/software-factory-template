@@ -13,10 +13,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (p: string): string => readFileSync(p, 'utf8');
 
 test('applyConfig writes the answers and keeps comments', () => {
-  const a: Answers = { ...DEFAULTS, linearTeam: 'APP', maxFixRounds: 5, branchPrefix: 'bot/', uiPort: 5000, codeOnlyInActiveSprint: false };
+  const a: Answers = { ...DEFAULTS, maxFixRounds: 5, branchPrefix: 'bot/', uiPort: 5000, codeOnlyInActiveSprint: false };
   const out = applyConfig(read(path.join(root, 'factory.config.yaml')), a);
   const cfg = parse(out) as Record<string, Record<string, unknown>>;
-  assert.equal(cfg.linear.team, 'APP');
   assert.equal(cfg.budgets.max_fix_rounds, 5);
   assert.equal(cfg.git.branch_prefix, 'bot/');
   assert.equal(cfg.ui.port, 5000);
@@ -24,11 +23,10 @@ test('applyConfig writes the answers and keeps comments', () => {
   assert.match(out, /# Software factory configuration/, 'header comment kept');
 });
 
-test('applyConfig switches to jira', () => {
-  const out = applyConfig(read(path.join(root, 'factory.config.yaml')), { ...DEFAULTS, tracker: 'jira', jiraSite: 'acme.atlassian.net', jiraProject: 'OPS' });
-  const cfg = parse(out) as { tracker: string; jira: { site: string; project: string } };
-  assert.equal(cfg.tracker, 'jira');
-  assert.deepEqual(cfg.jira, { site: 'acme.atlassian.net', project: 'OPS' });
+test('init no longer asks about trackers: projects do (make add-project)', () => {
+  const cfg = parse(read(path.join(root, 'factory.config.yaml'))) as Record<string, unknown>;
+  assert.equal(cfg.tracker, undefined);
+  assert.equal(cfg.linear, undefined);
 });
 
 test('checkTools reports missing tools and gh login, without running anything real', () => {
@@ -47,9 +45,9 @@ test('the CLI writes the config from an answers file', () => {
   copyFileSync(path.join(root, 'factory.config.yaml'), path.join(hub, 'factory.config.yaml'));
   symlinkSync(path.join(root, 'node_modules'), path.join(hub, 'node_modules'));
   const answers = path.join(hub, 'answers.json');
-  writeFileSync(answers, JSON.stringify({ linearTeam: 'CLI' }));
+  writeFileSync(answers, JSON.stringify({ branchPrefix: 'cli/' }));
   const res = spawnSync('node', [path.join(hub, 'scripts/factory/init.ts'), '--answers', answers], { encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /factory\.config\.yaml updated/);
-  assert.equal((parse(read(path.join(hub, 'factory.config.yaml'))) as { linear: { team: string } }).linear.team, 'CLI');
+  assert.equal((parse(read(path.join(hub, 'factory.config.yaml'))) as { git: { branch_prefix: string } }).git.branch_prefix, 'cli/');
 });

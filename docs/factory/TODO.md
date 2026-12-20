@@ -3,12 +3,12 @@
 Everything below is **not built yet**. Phases follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
 
 ## Phase 1: the hub (being built)
-Already built: agents triage / advisor / coder / reviewer, `/pick` for Linear, hooks (guard, Stop check, agent log), budgets + circuit breaker, laptop-level `make init`, interim stack skills, rules, worktrees for the hub's own tickets, devcontainer.
+Already built: `make add-project` (tracker, board, every repo with gh checks, compliance, storage, clones), several projects kept apart (`make claude P=`, guard), the P shortcuts (one project; ticket key), agents triage / advisor / coder / reviewer, `/pick` for Linear, hooks (guard, Stop check, agent log), budgets + circuit breaker, laptop-level `make init`, interim stack skills, rules, worktrees for the hub's own tickets, devcontainer.
 
 | Item | Stub / place |
 |---|---|
-| `make add-project`: per-project board + tracker MCP, every GitHub repo (any number), repo safety, compliance, scan, smoke test (spec 4.2) | `make add-project` |
-| Several projects kept apart: `projects/<p>/`, workspace per project, guard blocks crossing (spec 5.1) | `make claude P=`, `.claude/hooks/guard.ts` |
+| `make add-project`: scan and smoke test (board, tracker MCP, every repo, repo safety, compliance and cloning are built) | `make add-project` |
+| Board check in add-project: the `claude` labels and factory statuses exist (needs the tracker connection) | `make add-project` |
 | `scout` agent (sonnet, read-only): repo profiles opened as a PR on the hub (spec 6) | `make scan` |
 | Worktrees of linked repos per ticket, one PR per repo, linked; Stop hook runs the profile `check`; wait for each PR's CI | `scripts/worktree/`, `.claude/hooks/stop-check.sh`, `/pick` 4.2 |
 | Package agents, skills, commands and hooks as a Claude Code plugin so they load in project worktrees | `.claude/` |

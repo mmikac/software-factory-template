@@ -112,6 +112,33 @@ test('blocks edits outside the worktree and to .env', () => {
   assert.equal(run({ tool_name: 'Edit', tool_input: { file_path: path.join(repo, 'src/a.ts') } }).code, 0);
 });
 
+test('a session for one project never reaches another project', () => {
+  const ws = mkdtempSync(path.join(tmpdir(), 'guard-ws-'));
+  const asShop = (input: Record<string, unknown>): number | null =>
+    spawnSync('node', [guard], {
+      input: JSON.stringify({ cwd: repo, ...input }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_PROJECT: 'shop', FACTORY_WORKSPACE: ws },
+      encoding: 'utf8',
+    }).status;
+  const read = (file_path: string) => asShop({ tool_name: 'Read', tool_input: { file_path } });
+  assert.equal(read(path.join(repo, 'projects/crm/project.yaml')), 2, 'other project config');
+  assert.equal(read(path.join(ws, 'crm/api/src/a.ts')), 2, 'other project code');
+  assert.equal(asShop({ tool_name: 'Grep', tool_input: { pattern: 'x', path: path.join(ws, 'crm') } }), 2, 'grep into other project');
+  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: 'cat projects/crm/project.yaml' } }), 2, 'shell into other project');
+  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: `ls ${ws}/crm` } }), 2, 'shell into other workspace');
+  assert.equal(read(path.join(repo, 'projects/shop/project.yaml')), 0, 'own project config');
+  assert.equal(read(path.join(ws, 'shop/api/src/a.ts')), 0, 'own project code');
+  assert.equal(read(path.join(repo, 'CLAUDE.md')), 0, 'hub files');
+  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: 'cat projects/shop/project.yaml' } }), 0, 'shell in own project');
+  assert.equal(bash('cat projects/crm/project.yaml').code, 0, 'no project set: hub session');
+});
+
+test('agents may not start Claude for a project', () => {
+  for (const c of ['make claude P=shop', 'make pick T=SHOP-1', 'scripts/factory/claude.sh shop', 'bash scripts/factory/pick.sh SHOP-1']) {
+    assert.equal(bash(c).code, 2, c);
+  }
+});
+
 test('keeps read-only agents read-only', () => {
   for (const agent of ['triage', 'advisor', 'reviewer']) {
     const as = { agent_type: agent };

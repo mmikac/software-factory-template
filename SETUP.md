@@ -4,7 +4,7 @@ One-time setup of the factory hub on your laptop (Phase 1: Linear, `/pick` by ha
 
 The hub is a pure Claude Code setup. It runs no services and is never installed into your projects: you link a board and your GitHub repos to it. Each repo's own checks and CI stay as they are.
 
-> **Hub build in progress.** `make add-project` (link a board and every repo), the scout, the code graph and the Factory UI are being built. Until then, the tracker is configured once for the hub (section 2) and `/pick` runs from the hub.
+> **Hub build in progress.** Built: `make add-project`, several projects kept apart, project shortcuts. Being built: Jira in `/pick`, the scout and repo profiles, worktrees in the linked repos, the code graph, the Factory UI.
 
 ## 1. Prerequisites
 - Git and GNU Make.
@@ -17,6 +17,7 @@ nvm use          # Node 24 from .nvmrc (or install it another way)
 corepack enable
 make install
 make init        # configure the hub (section 2)
+make add-project # link a project: its board and every GitHub repo (section 2.1)
 make check       # lint, typecheck and the hub's own tests
 ```
 
@@ -25,15 +26,30 @@ Asks the questions below, checks that `git`, `claude` and `gh` work and that `gh
 
 | Question | Default |
 |---|---|
-| Tracker: `linear` or `jira` (Jira support is being built in Phase 1: the config is written, `/pick` waits until it lands) | linear |
-| Linear team key (prefix of issue ids, e.g. `ENG`), or Jira site + project key | ENG |
 | Backlog tickets refine-only, code only in the active sprint/cycle | yes |
 | Tickets in parallel (Phase 2 dispatcher) | 2 |
 | Budgets: tokens per ticket, turns per step, fix rounds before the circuit breaker | 2M, 60, 3 |
 | Branch prefix for ticket branches | `claude/` |
 | Factory UI port | 4310 |
 
-Coming with `make add-project` (spec section 4.2): one project per board, its tracker MCP connection, every GitHub repo you link (any number), repo safety checks, compliance standards, the scan and the smoke test.
+### 2.1 `make add-project` (once per project)
+Run it once for each project; there's no limit on projects or repos. It asks:
+
+| Question | Example |
+|---|---|
+| Project name | `shop` |
+| Tracker: `linear` or `jira` (Jira in `/pick` is being built) | linear |
+| Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` + `SHOP` |
+| Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
+| Compliance beyond OWASP: gdpr, soc2-iso27001, pci-dss, hipaa | `gdpr` |
+| S3-compatible storage provider | `r2` |
+
+It checks each repo with your `gh` login (reachable, default branch, branch protection, CI) and warns where protection or CI is missing. Then it writes `projects/<name>/project.yaml` and `projects/<name>/.mcp.json` (commit both so your team shares the project) and clones the repos into `<hub>.workspace/<name>/`, next to the hub. Nothing is written into your repos. Non-interactive: `make add-project ARGS="--answers project.json"` (same fields as the questions; see `scripts/factory/add-project.ts`).
+
+### 2.2 Working on a project
+- `make claude P=shop` starts Claude Code for that project only: its tracker connection, its repos. **Shortcuts:** with one project, `make claude` is enough; a ticket key finds its project, so `make pick T=SHOP-12` needs no `P`.
+- `make projects` lists them. A session never sees another project's files: the guard blocks them.
+- Being built: `make scan` (repo profiles), `make graph` (code graph), the smoke test.
 
 ## 3. Linear
 ### 3.1 Workflow statuses
@@ -85,8 +101,8 @@ All acceptance criteria are covered by tests, the PRs' CI is green, and the PRs 
 Good factory tickets are small (one PR per repo), with observable acceptance criteria.
 
 ## 4. MCP and auth
-### 4.1 Linear (MCP sign-in)
-`.mcp.json` connects Linear's hosted MCP server (`https://mcp.linear.app/mcp`). Start Claude Code in the hub, approve the project MCP server when asked, run `/mcp` and sign in to Linear in the browser. Claude Code keeps the sign-in; everything the factory does in Linear shows up as you.
+### 4.1 Tracker (MCP sign-in)
+Each project's `.mcp.json` connects its tracker's hosted MCP server: Linear (`https://mcp.linear.app/mcp`) or Atlassian for Jira (`https://mcp.atlassian.com/v1/mcp/authv2`). Start Claude Code for the project (`make claude P=<project>`), run `/mcp` and sign in in the browser. Claude Code keeps the sign-in; everything the factory does in Linear shows up as you.
 
 For headless runs (`claude -p`, the Phase 2 dispatcher) sign in once interactively in the same environment first; the devcontainer keeps Claude Code's config in a volume, so sign in once inside it.
 
@@ -135,8 +151,9 @@ Unblocking a ticket after the breaker fired: fix or clarify the ticket, remove `
 
 ## 8. First-run checklist
 - [ ] `make install && make init && make check` is green
+- [ ] `make add-project` linked your project and cloned its repos; `make projects` lists it
 - [ ] Linear statuses, labels and the ticket template exist (section 3)
-- [ ] Claude Code started in the hub; `/mcp` shows `linear` connected; `gh auth status` OK
+- [ ] `make claude P=<project>`; `/mcp` shows the tracker connected; `gh auth status` OK
 - [ ] Branch protection on `main` (section 5)
 - [ ] `make wt T=ENG-1 && make wt-clean T=ENG-1` works (use your team key)
 - [ ] Phase 1 is done when, with two linked repos, one real ticket goes Todo → Needs input → Plan review → Ready for dev → linked PRs with green CI → merged, tests written first and checks enforced by the hook (spec section 20). That needs `make add-project`, which is being built.

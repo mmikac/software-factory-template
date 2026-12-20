@@ -7,8 +7,7 @@
 //
 // It checks the tools the hub needs (Claude Code, gh, git), then writes the hub's
 // settings into factory.config.yaml. Projects (tracker MCP, board, every GitHub repo,
-// compliance, scan) are linked with `make add-project` (spec section 4.2, being built);
-// until then the first project's tracker is set here.
+// compliance) are linked afterwards with `make add-project` (spec section 4.2).
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,13 +16,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
 
-export type Tracker = 'linear' | 'jira';
-
 export interface Answers {
-  tracker: Tracker;
-  linearTeam?: string;
-  jiraSite?: string;
-  jiraProject?: string;
   codeOnlyInActiveSprint: boolean;
   maxConcurrency: number;
   maxTokensPerTicket: number;
@@ -34,10 +27,6 @@ export interface Answers {
 }
 
 export const DEFAULTS: Answers = {
-  tracker: 'linear',
-  linearTeam: 'ENG',
-  jiraSite: 'example.atlassian.net',
-  jiraProject: 'ENG',
   codeOnlyInActiveSprint: true,
   maxConcurrency: 2,
   maxTokensPerTicket: 2_000_000,
@@ -52,12 +41,6 @@ export const DEFAULTS: Answers = {
 /** Applies the answers to factory.config.yaml text, keeping its comments. */
 export function applyConfig(text: string, a: Answers): string {
   const doc = parseDocument(text);
-  doc.set('tracker', a.tracker);
-  if (a.tracker === 'linear') doc.setIn(['linear', 'team'], a.linearTeam);
-  if (a.tracker === 'jira') {
-    doc.setIn(['jira', 'site'], a.jiraSite);
-    doc.setIn(['jira', 'project'], a.jiraProject);
-  }
   doc.setIn(['scope', 'code_only_in_active_sprint'], a.codeOnlyInActiveSprint);
   doc.setIn(['dispatcher', 'max_concurrency'], a.maxConcurrency);
   doc.setIn(['budgets', 'max_tokens_per_ticket'], a.maxTokensPerTicket);
@@ -126,13 +109,6 @@ async function yesNo(ask: Ask, q: string, fallback: boolean): Promise<boolean> {
 export async function interview(ask: Ask): Promise<Answers> {
   const a: Answers = { ...DEFAULTS };
   console.log('\nFactory hub setup. Press Enter to accept the [default].\n');
-  a.tracker = await choose(ask, 'Tracker of your first project', ['linear', 'jira'] as const, 'linear');
-  if (a.tracker === 'linear') {
-    a.linearTeam = (await ask('Linear team key (the prefix of issue ids, e.g. ENG)', DEFAULTS.linearTeam ?? 'ENG')).toUpperCase();
-  } else {
-    a.jiraSite = await ask('Jira site', DEFAULTS.jiraSite ?? '');
-    a.jiraProject = (await ask('Jira project key', DEFAULTS.jiraProject ?? 'ENG')).toUpperCase();
-  }
   a.codeOnlyInActiveSprint = await yesNo(ask, 'Backlog tickets: refine only, write code only for tickets in the active sprint/cycle?', true);
   a.maxConcurrency = await number(ask, 'Tickets the dispatcher may run in parallel (Phase 2)', DEFAULTS.maxConcurrency);
   a.maxTokensPerTicket = await number(ask, 'Token budget per ticket (input + output + cache writes)', DEFAULTS.maxTokensPerTicket);
@@ -179,7 +155,7 @@ async function main(): Promise<void> {
   writeFileSync(config, applyConfig(readFileSync(config, 'utf8'), answers));
   console.log('\n  factory.config.yaml updated');
   if (checks.some((c) => !c.ok)) console.log('  Fix the MISSING tools above, then run make init again.');
-  console.log('\nNext: see SETUP.md (connect the tracker MCP, statuses and labels, branch protection).');
+  console.log('\nNext: make add-project (link a board and its GitHub repos; run it once per project).');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

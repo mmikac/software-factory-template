@@ -8,7 +8,7 @@ SHELL := bash
 .DEFAULT_GOAL := help
 MAKEFLAGS += --no-print-directory
 
-.PHONY: help init add-project install lint typecheck test check \
+.PHONY: help init add-project projects install lint typecheck test check \
   wt wt-clean claude pick budget budget-reset \
   scan graph security ui connect factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
@@ -30,9 +30,9 @@ typecheck: ## Type check the hub's TypeScript
 	@scripts/check/node-version.sh
 	pnpm exec tsc -p tsconfig.json
 
-test: ## Self-tests: guard and Stop hooks, budget, init
+test: ## Self-tests: hooks, budget, init, projects, add-project
 	@scripts/check/node-version.sh
-	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/budget.test.ts scripts/factory/init.test.ts
+	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts
 
 check: ## Everything above. The Stop hook runs this when working on the hub itself.
 	@echo "== check =="
@@ -51,12 +51,18 @@ wt-clean: ## Remove a worktree (branch kept): make wt-clean T=<TICKET-ID> [FORCE
 	scripts/worktree/clean.sh "$(T)"
 
 # ---- Factory -------------------------------------------------------------------
-claude: ## Start Claude Code in the hub (exports the optional tracker keys from .env)
-	scripts/factory/with-env.sh claude
+add-project: ## Link a project: tracker + board, every GitHub repo, compliance (ARGS="--answers f.json")
+	@node scripts/factory/add-project.ts $(ARGS)
 
-pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID>
-	@test -n "$(T)" || { echo "usage: make pick T=<TICKET-ID>"; exit 2; }
-	scripts/factory/pick.sh "$(T)"
+projects: ## List the linked projects
+	@node scripts/factory/projects.ts list
+
+claude: ## Start Claude Code for one project: make claude [P=<project>] (P optional with one project)
+	@scripts/factory/claude.sh "$(P)" "$(T)"
+
+pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID> [P=<project>] (P found from the key)
+	@test -n "$(T)" || { echo "usage: make pick T=<TICKET-ID> [P=<project>]"; exit 2; }
+	scripts/factory/pick.sh "$(T)" "$(P)"
 
 budget: ## Show budget / circuit breaker state (T=<ID> for one ticket)
 	@node scripts/factory/budget.ts status $(T)
@@ -70,8 +76,6 @@ define todo
 	@echo "TODO($(1)): '$@' is not built yet. See docs/factory/SPEC.md sections 18 and 20."; exit 1
 endef
 
-add-project: ## [Phase 1, being built] Link a project: tracker MCP, board, every repo, compliance, scan
-	$(call todo,Phase 1)
 scan: ## [Phase 1, being built] Re-run the scout on a project's repos: make scan P=<project>
 	$(call todo,Phase 1)
 graph: ## [Phase 1, being built] Rebuild a project's code graph: make graph P=<project>

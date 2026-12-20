@@ -22,20 +22,25 @@ Rules every agent in this repo follows. This repo is a **software factory**: tic
 ## Hub layout
 ```
 .claude/                  agents/, skills/ (stack knowledge), rules/ (conventions), commands/ (/pick), hooks/, settings.json
-factory.config.yaml       hub settings: tracker, scope, labels, statuses, budgets, models, UI port
-scripts/factory/          init (make init), budget + circuit breaker (budget.ts), headless pick (pick.sh)
+factory.config.yaml       hub settings and defaults: scope, labels, statuses, budgets, models, UI port
+projects/<project>/       one per linked project: project.yaml (tracker, board, keys, repos, compliance), .mcp.json, profiles/
+scripts/factory/          init, add-project, projects (registry + shortcuts), budget + circuit breaker, headless pick
 scripts/worktree/         make wt / make wt-clean
 tools/factory-ui/         Factory UI (stub; being built)
 docs/factory/SPEC.md      the factory design; docs/factory/TODO.md lists what is not built yet
 .devcontainer/            sandbox for unattended runs (firewall, no Docker)
 .factory/                 runtime state (gitignored): budgets, run logs, metrics
+<hub>.workspace/<project>/  clones of a project's repos, next to the hub (not in it)
 ```
+
+Each session is for **one project** (`FACTORY_PROJECT`): its board, its repos, its MCP servers. The guard blocks every path of another project.
 
 ## Commands (in the hub)
 | Command | What |
 |---|---|
 | `make check` | lint, typecheck and the hub's tests (hooks, budget, init) |
 | `make test` / `make lint` / `make typecheck` | the parts of `make check` |
+| `make projects` | list the linked projects |
 | `make wt T=<ID>` / `make wt-clean T=<ID>` | create / remove a ticket worktree on its own branch |
 | `node scripts/factory/budget.ts check\|fix-round <ID>` | budget and circuit breaker (`/pick` calls it) |
 
