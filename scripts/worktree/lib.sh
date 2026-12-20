@@ -16,7 +16,7 @@ main_root() {
 repo_slug() { slug "$(basename "$(main_root)")"; }
 
 # Default parent directory for worktrees: a sibling of the main checkout, so
-# worktrees never sit inside another checkout's Nx/Jest/ESLint scope.
+# worktrees never sit inside another checkout's lint/test scope.
 wt_root() { printf '%s' "${WT_ROOT:-$(dirname "$(main_root)")/$(basename "$(main_root)").worktrees}"; }
 
 validate_id() {
@@ -24,12 +24,4 @@ validate_id() {
     echo "error: T must be a ticket id like ENG-123 (got '${1:-}')" >&2
     exit 2
   fi
-}
-
-# Port offset derived from the ticket id: 10..4000 in steps of 10, so every
-# service keeps its usual last digit (5432 -> 5442, 5452, ...).
-offset_for() {
-  local sum
-  sum="$(printf '%s' "$(slug "$1")" | cksum | cut -d' ' -f1)"
-  echo $(( (sum % 400 + 1) * 10 ))
 }

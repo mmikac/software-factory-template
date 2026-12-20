@@ -1,20 +1,13 @@
 node_modules/
-dist/
 tmp/
-coverage/
-.nx/
 .factory/
 .env
 .env.*
 !.env.example
-!.env.test
 *.log
 .DS_Store
 .worktrees/
 
-test-output
-out-tsc/
-test-output/
 *.tsbuildinfo
 
 # personal Claude Code files (not shared)

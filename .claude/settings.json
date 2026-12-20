@@ -35,11 +35,8 @@
       "Bash(pnpm remove:*)",
       "Bash(pnpm list:*)",
       "Bash(pnpm why:*)",
-      "Bash(pnpm nx:*)",
-      "Bash(pnpm exec nx:*)",
-      "Bash(pnpm exec jest:*)",
-      "Bash(npx nx:*)",
-      "Bash(nx:*)",
+      "Bash(pnpm exec eslint:*)",
+      "Bash(pnpm exec tsc:*)",
       "Bash(node scripts/factory/budget.ts:*)",
       "mcp__linear__list_issues",
       "mcp__linear__get_issue",
@@ -65,8 +62,8 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(make deploy-prod:*)",
-      "Bash(docker system prune:*)",
-      "Bash(docker volume prune:*)"
+      "Bash(docker:*)",
+      "Bash(docker-compose:*)"
     ]
   },
   "hooks": {

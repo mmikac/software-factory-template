@@ -1,5 +1,5 @@
 // Tests for the budget / circuit-breaker helper and for agent<->config model drift.
-// Run with `make test-hooks` (part of `make check`).
+// Run with `make test` (part of `make check`).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

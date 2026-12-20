@@ -1,4 +1,4 @@
-// Self-test for the Claude Code hooks. Run with `make test-hooks` (part of `make check`).
+// Self-test for the Claude Code hooks. Run with `make test` (part of `make check`).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -53,6 +53,8 @@ const blocked = [
   'docker volume rm foo',
   'docker compose -p other down -v',
   'docker compose down -v',
+  'docker ps',
+  'docker compose up -d',
   'make deploy-prod',
   'cat .env',
   'FOO=1 sudo git push origin main',
@@ -78,11 +80,10 @@ const allowed = [
   'git push origin HEAD',
   'git status && git diff',
   'make check',
-  'make up',
   'rm -rf dist coverage',
-  'pnpm exec nx affected -t test',
+  'pnpm exec eslint .',
   'gh pr create --fill',
-  'cat .env.test',
+  'cat .env.example',
   'node scripts/factory/budget.ts check ENG-1',
   'node scripts/factory/budget.ts fix-round ENG-1 --reason lint',
   'make budget T=ENG-1',
@@ -115,7 +116,7 @@ test('keeps read-only agents read-only', () => {
   for (const agent of ['triage', 'advisor', 'reviewer']) {
     const as = { agent_type: agent };
     assert.equal(bash('git commit -m x', as).code, 2, agent);
-    assert.equal(bash('make up', as).code, 2, agent);
+    assert.equal(bash('make wt T=ENG-1', as).code, 2, agent);
     assert.equal(bash('touch x', as).code, 2, agent);
     assert.equal(bash('gh pr create --fill', as).code, 2, agent);
     assert.equal(run({ tool_name: 'Write', tool_input: { file_path: path.join(repo, 'a') }, ...as }).code, 2, agent);

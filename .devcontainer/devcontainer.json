@@ -9,12 +9,10 @@
       "ZSH_IN_DOCKER_VERSION": "1.2.0"
     }
   },
-  // Hard sandbox: no Docker inside. Start services on the host with `make up`
-  // (in the same checkout or worktree); agents reach them via host.docker.internal.
+  // Sandbox for unattended runs: firewall, no Docker. The factory runs no services.
   "runArgs": [
     "--cap-add=NET_ADMIN",
-    "--cap-add=NET_RAW",
-    "--add-host=host.docker.internal:host-gateway"
+    "--cap-add=NET_RAW"
   ],
   "customizations": {
     "vscode": {
@@ -22,8 +20,7 @@
         "anthropic.claude-code",
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
-        "eamodio.gitlens",
-        "nrwl.angular-console"
+        "eamodio.gitlens"
       ],
       "settings": {
         "editor.formatOnSave": true,
@@ -47,7 +44,7 @@
   "remoteUser": "node",
   // Worktrees live next to the checkout (<repo>.worktrees, see scripts/worktree).
   // Both are mounted at their HOST paths, so git worktree paths are the same
-  // inside and outside the sandbox (you run `make up` for a worktree on the host).
+  // inside and outside the sandbox.
   "initializeCommand": "mkdir -p \"${localWorkspaceFolder}.worktrees\"",
   "mounts": [
     "source=claude-code-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
@@ -58,9 +55,7 @@
     "NODE_OPTIONS": "--max-old-space-size=4096",
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
     "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
-    "SERVICES_HOST": "host.docker.internal",
-    "LINEAR_API_KEY": "${localEnv:LINEAR_API_KEY}",
-    "NX_NO_CLOUD": "true"
+    "LINEAR_API_KEY": "${localEnv:LINEAR_API_KEY}"
   },
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind,consistency=delegated",
   "workspaceFolder": "${localWorkspaceFolder}",

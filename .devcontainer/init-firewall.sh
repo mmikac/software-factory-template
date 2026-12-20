@@ -3,7 +3,7 @@
 # Based on Anthropic's reference Claude Code devcontainer firewall:
 # https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh
 # Changes (marked "factory:"): package registries, Linear API + MCP, GitHub
-# content hosts, the host's Docker services, and an optional extra-domains file.
+# content hosts, and an optional extra-domains file.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'       # Stricter word splitting
 
@@ -130,14 +130,6 @@ fi
 
 HOST_NETWORK=$(echo "$HOST_IP" | sed "s/\.[0-9]*$/.0\/24/")
 echo "Host network detected as: $HOST_NETWORK"
-
-# factory: services started by `make up` run on the host's Docker and are
-# reached through host.docker.internal (Docker Desktop uses its own address).
-DOCKER_HOST_IP=$(getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}' || true)
-if [ -n "$DOCKER_HOST_IP" ]; then
-    echo "Allowing host.docker.internal ($DOCKER_HOST_IP)"
-    ipset add allowed-domains "$DOCKER_HOST_IP" 2>/dev/null || true
-fi
 
 # Set up remaining iptables rules
 iptables -A INPUT -s "$HOST_NETWORK" -j ACCEPT

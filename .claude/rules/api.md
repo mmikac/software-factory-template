@@ -1,12 +1,15 @@
 ---
 paths:
-  - "apps/**"
-  - "libs/**"
+  - "**/*.module.ts"
+  - "**/*.controller.ts"
+  - "**/*.service.ts"
+  - "**/*.repository.ts"
+  - "**/dto/**"
 ---
-# API modules
-- One folder per feature in `apps/api/src/app/<feature>/`: module, controller, service, repository, `dto/`, specs.
-- Controller (HTTP only) → service (business rules) → repository (parameterised SQL only). Example (unless `make init` removed it): `apps/api/src/app/notes/`.
+# API modules (NestJS)
+- One folder per feature: module, controller, service, repository, `dto/`, specs. Follow the repo's existing modules first.
+- Controller (HTTP only) → service (business rules) → repository (parameterised SQL only).
 - DTOs with `class-validator` for every input.
-- Services throw Nest HTTP exceptions (`NotFoundException`, `ConflictException`, ...). Never leak driver errors or stack traces to clients.
+- Services throw Nest HTTP exceptions. Never leak driver errors or stack traces to clients.
 - Fail fast on missing config with a clear message.
 - Details: `.claude/skills/nestjs/SKILL.md`.

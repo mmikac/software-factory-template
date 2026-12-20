@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run a command with the tracker credentials from .env exported.
+# Run a command with the optional tracker keys from .env exported (the tracker
+# itself signs in through its MCP server; the keys are for the Factory UI).
 #   scripts/factory/with-env.sh claude          (what `make claude` does)
 # Only the keys listed below are exported, never the whole .env. Values already
 # set in the environment win (e.g. the devcontainer passes LINEAR_API_KEY in).
@@ -24,11 +25,6 @@ if [[ -f "$envfile" ]]; then
       fi
     fi
   done
-fi
-
-tracker="$(sed -n 's/^tracker:[[:space:]]*\([a-z]*\).*/\1/p' factory.config.yaml 2>/dev/null | head -1)"
-if [[ "${tracker:-linear}" == "linear" && -z "${LINEAR_API_KEY:-}" ]]; then
-  echo "warning: LINEAR_API_KEY is not set (.env or environment); the Linear MCP server will fail to connect." >&2
 fi
 
 exec "$@"

@@ -1,4 +1,0 @@
-# Node-run TypeScript outside the Nx graph (their package.json only sets "type": "module").
-# Type-checked by tsconfig.scripts.json via make test-hooks.
-.claude/hooks/
-scripts/factory/

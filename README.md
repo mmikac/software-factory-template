@@ -1,22 +1,21 @@
 # software-factory-template
 
-A template that turns Linear tickets (Jira in Phase 3) into reviewed, tested PRs using Claude Code agents, running from your laptop (no cloud CI).
+A **software factory hub**: a pure Claude Code setup that turns tickets on your Linear board (Jira later) into reviewed, tested pull requests in your GitHub repos. It runs locally on each developer's laptop, runs no services, and is never installed into your projects: you link a board and any number of repos to it.
 
 - **Design:** [`docs/factory/SPEC.md`](docs/factory/SPEC.md)
-- **Set up a new or existing project:** [`SETUP.md`](SETUP.md) (`make init`)
+- **Set up:** [`SETUP.md`](SETUP.md) (`make init`)
 - **Rules for agents:** [`CLAUDE.md`](CLAUDE.md)
-- **Not built yet (Phases 2–4):** [`docs/factory/TODO.md`](docs/factory/TODO.md)
+- **Not built yet:** [`docs/factory/TODO.md`](docs/factory/TODO.md)
 
-Stack: Nx (pnpm) · NestJS · Postgres · Valkey · Hasura · OpenSearch · Docker Compose · devcontainer sandbox.
+What's in it: agents (triage, advisor, coder, reviewer), the `/pick` command, hooks (guard, Stop check, agent log), rules, skills for the stack your projects use (NestJS, Hasura v2, PostgreSQL, Valkey, S3, OpenSearch), budgets with a circuit breaker, and a devcontainer for unattended runs.
 
 ```bash
 nvm use && corepack enable && make install
-make init        # tracker, team key, budgets, graph DB... (or install into an existing repo)
-make up          # services for this checkout (per-worktree ports)
-make check       # lint, typecheck, unit + integration tests, Hasura checks (nx affected)
+make init        # tracker, budgets, branch prefix, UI port; checks git, claude and gh
+make check       # lint, typecheck and the hub's own tests
 make help        # everything else
 ```
 
-Then `make claude` (loads `LINEAR_API_KEY` from `.env`) and `/pick` (next eligible ticket) or `/pick ENG-123`.
+Then start Claude Code in the hub, sign in to Linear with `/mcp`, and run `/pick` (next eligible ticket) or `/pick ENG-123`.
 
-**Status: Phase 1**: one ticket end to end, `/pick` run by hand; agents: triage, advisor, coder, reviewer.
+**Status: Phase 1, hub build in progress.** Built: the agents, `/pick` for Linear, hooks, budgets, interim skills. Being built: `make add-project` (board + every repo), the scout and repo profiles, the cross-repo code graph, vendored official skills, the compliance agent and the Factory UI.

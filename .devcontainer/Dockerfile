@@ -1,8 +1,7 @@
 # Based on Anthropic's reference Claude Code devcontainer:
 # https://github.com/anthropics/claude-code/tree/main/.devcontainer
-# Changes: Node 24 (Nest 12 + Jest ESM), pnpm via corepack, make, the Hasura CLI,
-# python3/pipx (graphify, Phase 2). No Docker inside: this is a hard sandbox,
-# services run on the host (`make up`).
+# Changes: Node 24 (the hub's TypeScript scripts), pnpm via corepack, make,
+# python3/pipx (graphify). No Docker inside: the factory runs no services.
 FROM node:24
 
 ARG TZ
@@ -64,13 +63,6 @@ RUN ARCH=$(dpkg --print-architecture) && \
 
 # pnpm through corepack (version pinned by package.json "packageManager")
 RUN corepack enable
-
-# Hasura CLI (make hasura-check / make hasura talk to the host's Hasura through it)
-ARG HASURA_CLI_VERSION=v2.51.10
-RUN ARCH=$(dpkg --print-architecture) && \
-  wget -qO /usr/local/bin/hasura "https://github.com/hasura/graphql-engine/releases/download/${HASURA_CLI_VERSION}/cli-hasura-linux-${ARCH}" && \
-  chmod +x /usr/local/bin/hasura
-ENV HASURA_GRAPHQL_ENABLE_TELEMETRY=false
 
 # Set up non-root user
 USER node

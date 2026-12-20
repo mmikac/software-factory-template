@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails fast when Node is too old: Nest 12 is ESM-only and Jest loads it only on Node 24.9+.
+# Fails fast when Node is too old: the hub runs its TypeScript directly (type stripping), pinned to Node 24.9+ (.nvmrc).
 set -euo pipefail
 required="24.9.0"
 current="$(node -p 'process.versions.node' 2>/dev/null || echo 0)"

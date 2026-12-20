@@ -8,7 +8,7 @@
 //   - force pushes (--force, -f, --force-with-lease, --mirror, +refspec)
 //   - merging PRs (gh pr merge, the merge API) and deploying to production
 //   - destructive commands that reach outside this worktree
-//     (rm -rf on paths outside the project, docker prune/volume rm, compose -p <other>)
+//     (rm -rf on paths outside the project); Docker, which the factory never uses
 //   - Edit/Write outside this worktree, and reading .env files
 // And, when Claude Code reports which subagent is calling (agent_type), keeps
 // the read-only roles (triage, advisor, reviewer) to read-only shell commands.
@@ -161,18 +161,7 @@ function checkRm(args: string[], root: string, cwd: string): void {
 }
 
 function checkDocker(words: string[]): void {
-  const args = words.slice(1);
-  if (['system', 'volume', 'network', 'image', 'container', 'builder'].includes(args[0]) && ['prune', 'rm'].includes(args[1])) {
-    block(`docker ${args[0]} ${args[1]} can delete other projects' data. Use make down / make nuke for this worktree.`);
-  }
-  if (['rm', 'rmi', 'kill', 'stop'].includes(args[0])) block(`docker ${args[0]} is not allowed; use make down / make nuke for this worktree.`);
-  const isCompose = args[0] === 'compose' || words[0] === 'docker-compose';
-  if (isCompose) {
-    if (args.some((a) => a === '-p' || a === '--project-name' || a.startsWith('--project-name='))) {
-      block('docker compose -p targets another compose project. Use the make targets (make up/down/ps/logs) for this worktree.');
-    }
-    block("run compose through make (make up, make down, make ps, make logs) so it targets this worktree's project and ports.");
-  }
+  block(`${words[0]} is not allowed: the factory runs no services. Each project repo's own setup and CI run them.`);
 }
 
 function checkBash(command: string, { root, cwd, agentType }: BashContext): void {
@@ -205,7 +194,7 @@ function checkBash(command: string, { root, cwd, agentType }: BashContext): void
       if (targets.includes('deploy-prod')) block('production deploys need a human (production gate).');
       if (targets.includes('budget-reset')) block("only a human resets a ticket's budget / circuit breaker.");
       if (readOnlyAgent) {
-        const allowed = new Set(['test', 'lint', 'typecheck', 'check', 'env', 'ps', 'help']);
+        const allowed = new Set(['test', 'lint', 'typecheck', 'check', 'help']);
         const bad = targets.filter((t) => !allowed.has(t));
         if (bad.length) block(`the ${agentType} agent is read-only; make ${bad.join(' ')} is not allowed.`);
       }
@@ -213,7 +202,7 @@ function checkBash(command: string, { root, cwd, agentType }: BashContext): void
       const readOnly = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'echo', 'pwd', 'jq', 'sort', 'uniq', 'diff', 'node', 'pnpm'];
       if (!readOnly.includes(cmd)) block(`the ${agentType} agent is read-only; '${cmd}' is not allowed.`);
       if (cmd === 'node' && !(words[1] ?? '').startsWith('scripts/factory/')) block(`the ${agentType} agent may only run node scripts/factory/*.`);
-      if (cmd === 'pnpm' && !['nx', 'exec', 'list', 'why'].includes(words[1])) block(`the ${agentType} agent is read-only; pnpm ${words[1]} is not allowed.`);
+      if (cmd === 'pnpm' && !['exec', 'list', 'why'].includes(words[1])) block(`the ${agentType} agent is read-only; pnpm ${words[1]} is not allowed.`);
       if (cmd === 'find' && words.some((w) => ['-delete', '-exec', '-execdir', '-ok'].includes(w))) {
         block('find with -delete/-exec is not allowed for read-only agents.');
       }
@@ -228,14 +217,14 @@ function checkBash(command: string, { root, cwd, agentType }: BashContext): void
     }
     if (/^(curl|wget)$/.test(cmd) && words.some((w) => /\.env\b/.test(w))) block('sending .env files anywhere is not allowed.');
     if (['cat', 'head', 'tail', 'less', 'more', 'source', '.', 'cp', 'grep'].includes(cmd) && words.slice(1).some(isSecretEnvFile)) {
-      block('.env files hold real secrets and are never read by agents. Use .env.test for test values.');
+      block('.env files hold real secrets and are never read by agents.');
     }
   }
 }
 
 function isSecretEnvFile(p: string): boolean {
   const base = path.basename(p);
-  return base === '.env' || (base.startsWith('.env.') && !['.env.test', '.env.example'].includes(base));
+  return base === '.env' || (base.startsWith('.env.') && base !== '.env.example');
 }
 
 /** Exits the process with code 2 when the call must be blocked; returns otherwise. */
