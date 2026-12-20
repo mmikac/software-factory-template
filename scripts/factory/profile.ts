@@ -8,6 +8,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { projectDir } from './paths.ts';
 
@@ -79,4 +80,19 @@ export function readProfile(hub: string, project: string, repo: string): { profi
       links: list('links'),
     },
   };
+}
+
+// CLI: node scripts/factory/profile.ts validate <file> <repo>
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [cmd, file, repo] = process.argv.slice(2);
+  if (cmd !== 'validate' || !file || !repo) {
+    process.stderr.write('usage: profile.ts validate <file> <repo>\n');
+    process.exit(2);
+  }
+  const errors = existsSync(file) ? validateProfile(parse(readFileSync(file, 'utf8')) as unknown, repo) : [`no such file: ${file}`];
+  if (errors.length) {
+    process.stderr.write(errors.map((e) => `invalid: ${e}`).join('\n') + '\n');
+    process.exit(1);
+  }
+  console.log(`ok: ${file}`);
 }

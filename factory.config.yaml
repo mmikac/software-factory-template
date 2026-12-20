@@ -51,11 +51,12 @@ review_routing:              # (Phase 2) which extra reviewers run, by changed p
 # Must match the `model:` in each .claude/agents/<name>.md (make test checks it).
 models:
   triage: haiku
+  scout: sonnet
+  compliance: opus
   advisor: opus
   coder: sonnet
   qa: sonnet           # (Phase 2)
   reviewer: opus
-  security: sonnet     # (Phase 2)
   performance: sonnet  # (Phase 2)
   docs: sonnet         # (Phase 2)
   release: sonnet      # (Phase 4)

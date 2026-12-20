@@ -86,8 +86,8 @@ define todo
 	@echo "TODO($(1)): '$@' is not built yet. See docs/factory/SPEC.md sections 18 and 20."; exit 1
 endef
 
-scan: ## [Phase 1, being built] Re-run the scout on a project's repos: make scan P=<project>
-	$(call todo,Phase 1)
+scan: ## Scout the project's repos and open the profiles as a hub PR: make scan [P=<project>] [R=repo,repo]
+	@scripts/factory/scan.sh "$(P)" "$(R)"
 graph: ## [Phase 1, being built] Rebuild a project's code graph: make graph P=<project>
 	$(call todo,Phase 1)
 security: ## [Phase 1, being built] Secret scan, dependency audit, license check on a ticket's repos

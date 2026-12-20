@@ -224,7 +224,7 @@ function checkBash(command: string, { root, cwd, agentType, project, env }: Bash
         block('find with -delete/-exec is not allowed for read-only agents.');
       }
     }
-    if (words.some((w) => /(with-env|claude|pick)\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick'))) {
+    if (words.some((w) => /(with-env|claude|pick|scan)\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
       block('starting Claude for a project (make claude / make pick and their scripts) is for humans; it could expose the keys or cross projects.');
     }
     if (project) {
