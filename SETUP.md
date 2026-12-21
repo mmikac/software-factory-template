@@ -141,14 +141,16 @@ gh auth status
 ```
 Agents may `gh pr create/view/edit/comment`; `gh pr merge` is denied and blocked by the guard hook.
 
-## 5. GitHub branch protection (every linked repo)
+## 5. GitHub branch protection (every linked repo, and the hub)
 *Settings → Branches → Add rule* (or a ruleset) for `main`:
 - [x] Require a pull request before merging (at least 1 approval)
 - [x] Require status checks to pass (the repo's CI: it runs the tests that need services)
 - [x] Block force pushes; [x] restrict deletions
 - [x] Do not allow bypassing the above settings (also applies to admins)
 
-The guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and force-pushes too, but branch protection is the real backstop.
+Do the same on **the hub's own repo**, with the status check `make check` (from `.github/workflows/check.yml`) required: changes to the factory are reviewed like any other code.
+
+The guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and force-pushes too, but it is a guard rail, not a boundary; branch protection is the real backstop. What each layer guarantees: `docs/factory/SECURITY.md`.
 
 ## 6. Sandbox (devcontainer)
 `.devcontainer/` is Anthropic's reference Claude Code devcontainer with its default-deny firewall:
