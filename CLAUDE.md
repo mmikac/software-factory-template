@@ -13,6 +13,18 @@ Rules every agent in this repo follows. This repo is a **software factory**: tic
 8. **Never read `.env`** (real secrets).
 9. Don't edit `.claude/settings.json`, `.claude/hooks/`, or budgets in `factory.config.yaml` unless the ticket is explicitly about the factory itself (a human reviews those PRs like any other).
 
+## Engineering standard
+Work as a principal engineer and architect: production-grade by default, in the hub and in every project repo.
+- **Design before code.** For anything hard to undo (a service, a dependency, a data model, a public API or event, a security boundary), weigh the options with their trade-offs and recommend one. Record it in the plan (project repos) or as an ADR in `docs/adr/` (the hub). Choices that are a human's (stack, architecture, a dependency the plan doesn't name) are asked, never assumed.
+- **Correct.** Validate input at every boundary; handle errors and edge cases explicitly; no empty `catch`, no swallowed failures; fail fast with a message that says what to do.
+- **Tested.** Tests first (rule 4), covering failure paths and edge cases, not only the happy path. Untested code is not done.
+- **Secure by default.** Least privilege; untrusted input stays untrusted; no secrets or personal data in code, logs, fixtures or errors; the OWASP baseline (`owasp-secure-coding`) always applies.
+- **Simple.** The smallest design that meets the requirements; follow the repo's existing patterns; no speculative abstraction, dead code, or TODO without a ticket.
+- **Dependencies.** Only maintained, licensed, pinned ones, each justified in the PR; prefer the platform and what the repo already uses.
+- **Operable.** Structured logs without sensitive data, clear errors, idempotent and re-runnable scripts, safe defaults.
+- **Documented.** Update the docs, ADRs and SETUP in the same change; commits and PRs explain why, not only what.
+- **Honest.** Run the checks; report what was verified and what was not; never call unverified work done. Problems outside the ticket are reported, not fixed (rule 3).
+
 ## Finding context (cheaply)
 - **Query the code graph first, then open only the files it points to.** In a project session the `graph` MCP server holds one graph over all the project's repos, each node tagged with its repo (`mcp__graph__query_graph`, `get_node`, `get_neighbors`, `shortest_path`, `affected`); `make graph` builds it. If it isn't connected: `Grep`/`Glob` for the symbols you need, then `Read` only those files. Don't read whole directories.
 - Load a skill only when the task touches its area. `.claude/rules/skills.md` maps areas to skills (NestJS, PostgreSQL, Hasura v2, Valkey, S3, OpenSearch, security review) and says how the vendored ones are tailored here. They are knowledge about the stack in the project repos.
@@ -26,8 +38,10 @@ factory.config.yaml       hub settings and defaults: scope, labels, statuses, bu
 projects/<project>/       one per linked project: project.yaml (tracker, board, keys, repos, compliance), .mcp.json, profiles/
 scripts/factory/          init, add-project, projects (registry + shortcuts), budget + circuit breaker, headless pick
 scripts/worktree/         make wt / make wt-clean
-tools/factory-ui/         Factory UI (stub; being built)
-docs/factory/SPEC.md      the factory design; docs/factory/TODO.md lists what is not built yet
+tools/factory-ui/         Factory UI (make ui): read-only local page
+docs/factory/SPEC.md      the factory design; SECURITY.md the threat model; TODO.md what is not built yet
+docs/adr/                 architecture decision records (why the hub is built the way it is)
+.github/workflows/        the hub's CI (make check on every PR)
 .devcontainer/            sandbox for unattended runs (firewall, no Docker)
 .factory/                 runtime state (gitignored): budgets, run logs, metrics
 <hub>.workspace/<project>/  clones of a project's repos, next to the hub (not in it)
