@@ -18,6 +18,8 @@ Built: `make init`, `make add-project` (tracker, board, every repo with gh check
 Dropped from Phase 1: packaging the factory as a Claude Code plugin. Sessions start in the hub (`make claude`) and reach the project's worktrees through `--add-dir`, so the agents, skills and hooks already load from the hub.
 
 ## Phase 2: hands-off
+First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`, proposed: NestJS).
+
 | Item | Stub / place |
 |---|---|
 | Dispatcher across projects (no LLM in the loop; locks, worktrees, `claude -p "/pick <ID>"` in the devcontainer); start at login (launchd / systemd) | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |

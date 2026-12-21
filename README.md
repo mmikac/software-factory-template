@@ -5,6 +5,8 @@ A **software factory hub**: a pure Claude Code setup that turns tickets on your 
 - **Design:** [`docs/factory/SPEC.md`](docs/factory/SPEC.md)
 - **Set up:** [`SETUP.md`](SETUP.md)
 - **Rules for agents:** [`CLAUDE.md`](CLAUDE.md)
+- **Why it's built this way:** [`docs/adr/`](docs/adr/README.md)
+- **Security model:** [`docs/factory/SECURITY.md`](docs/factory/SECURITY.md)
 - **What's next:** [`docs/factory/TODO.md`](docs/factory/TODO.md)
 
 What's in it:
