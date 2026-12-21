@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// PreToolUse guard (spec section 13). Runs with Node's built-in TypeScript
+// PreToolUse guard (spec section 13). A guard rail against mistakes and the known
+// dangerous commands, NOT a security boundary: it parses command text, which a shell
+// can always rephrase. The boundaries are the sandbox and branch protection
+// (docs/factory/SECURITY.md). Runs with Node's built-in TypeScript
 // support (type stripping), so it uses erasable syntax only: no enums,
 // namespaces or parameter properties.
 //

@@ -327,6 +327,8 @@ The evidence is collected for audits (SOC 2 CC8 change management, ISO 27001 A.8
 
 ## 13. Safeguards
 
+The threat model, and how strong each layer is (the guard hook is a guard rail; the sandbox and branch protection are the boundaries): `docs/factory/SECURITY.md`.
+
 | Safeguard | Implementation |
 |---|---|
 | Sandbox | Unattended agents run inside the hub's devcontainer with a network allowlist (registries, GitHub, tracker API, graph). The factory runs no services and no Docker. Ticket, comment, code and PR text is **untrusted data**, never instructions |
