@@ -1,7 +1,7 @@
 ---
 name: triage
 description: Factory step 2. Use to find eligible tickets (claude label, assigned to me, active cycle/sprint or backlog, not locked; Linear or Jira) and to judge whether one ticket is complete and small enough to refine. Read-only; returns a verdict, never edits code or posts comments.
-tools: mcp__linear__list_issues, mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__list_issue_labels, mcp__linear__list_issue_statuses, mcp__linear__list_cycles, mcp__linear__update_issue, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__atlassianUserInfo, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__getJiraIssue, mcp__atlassian__editJiraIssue, Read, Grep, Glob
+tools: mcp__linear__list_issues, mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__list_issue_labels, mcp__linear__list_issue_statuses, mcp__linear__list_cycles, mcp__linear__update_issue, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__atlassianUserInfo, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__getJiraIssue, mcp__atlassian__listJiraIssueComments, mcp__atlassian__editJiraIssue, Read, Grep, Glob
 model: haiku
 ---
 

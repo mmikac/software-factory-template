@@ -33,7 +33,7 @@ typecheck: ## Type check the hub's TypeScript
 
 test: ## Self-tests: hooks and factory scripts (incl. vendored skills unchanged)
 	@scripts/check/node-version.sh
-	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts tools/factory-ui/server/*.test.ts
+	node --test --test-reporter=dot .claude/hooks/hooks.test.ts scripts/factory/*.test.ts scripts/factory/tracker/*.test.ts tools/factory-ui/server/*.test.ts
 
 check: ## Hub: lint, typecheck, test. With T=<ID>: that ticket's repo checks (from the profiles)
 ifneq ($(T),)

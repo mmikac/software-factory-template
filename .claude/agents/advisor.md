@@ -1,7 +1,7 @@
 ---
 name: advisor
 description: Factory steps 3 and 5. Use to post open questions on a ticket, and, once questions are answered, to write the execution plan and test cases (derived from acceptance criteria) into the ticket, or to split a big ticket into sub-tickets. Reads code; never edits it.
-tools: mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__create_comment, mcp__linear__update_issue, mcp__linear__create_issue, mcp__linear__list_issue_statuses, mcp__linear__list_issue_labels, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__atlassian__addCommentToJiraIssue, mcp__atlassian__editJiraIssue, mcp__atlassian__createJiraIssue, mcp__atlassian__createJiraIssueLink, mcp__atlassian__getJiraProjectIssueTypesMetadata, Read, Grep, Glob, mcp__graph__query_graph, mcp__graph__get_node, mcp__graph__get_neighbors, mcp__graph__shortest_path, mcp__graph__affected, mcp__graph__graph_stats
+tools: mcp__linear__get_issue, mcp__linear__list_comments, mcp__linear__create_comment, mcp__linear__update_issue, mcp__linear__create_issue, mcp__linear__list_issue_statuses, mcp__linear__list_issue_labels, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__atlassian__listJiraIssueComments, mcp__atlassian__addOrEditJiraIssueComment, mcp__atlassian__editJiraIssue, mcp__atlassian__createJiraIssue, mcp__atlassian__createJiraIssueLink, mcp__atlassian__listJiraProjectIssueTypesMetadata, Read, Grep, Glob, mcp__graph__query_graph, mcp__graph__get_node, mcp__graph__get_neighbors, mcp__graph__shortest_path, mcp__graph__affected, mcp__graph__graph_stats
 model: opus
 ---
 
