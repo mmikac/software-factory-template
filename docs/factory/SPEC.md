@@ -469,7 +469,7 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 | Compliance | OWASP always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA per project; evidence in every PR |
 | Object storage | S3-compatible, provider per project (skill knowledge only) |
 | Services | None in the factory: the stack is skills; each repo's checks and CI run its services |
-| Hub runtime | Node 24.9+ (TypeScript scripts run by type stripping); versions inside project repos are theirs |
+| Hub runtime | Node 24.9+ (TypeScript scripts run by type stripping; the UI client is compiled by tsc); versions inside project repos are theirs |
 | Jira | In Phase 1, next to Linear (moved from Phase 3) |
 | Tracker auth | The tracker's MCP server, signed in once per project; an API key is optional (full board view in the UI) |
 | Sandbox | devcontainer with a firewall for unattended runs; no Docker |

@@ -1,13 +1,17 @@
 // Tests for the Factory UI's data (data.ts) and server guards (server.ts).
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createServer, request, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { collect, STAGES } from './data.ts';
 import { handler } from './server.ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const NOW = new Date('2026-03-10T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -104,7 +108,11 @@ test('collect with no projects is empty, not an error', () => {
 let server: Server;
 let port = 0;
 before(async () => {
-  server = createServer((req, res) => handler(hub, port)(req, res));
+  // Build the client the way make ui-build does, into this test's own folder.
+  const out = mkdtempSync(path.join(tmpdir(), 'factory-ui-build-'));
+  const tsc = spawnSync(path.join(root, 'node_modules', '.bin', 'tsc'), ['-p', path.join(root, 'tools/factory-ui/tsconfig.json'), '--noEmit', 'false', '--outDir', out], { encoding: 'utf8' });
+  assert.equal(tsc.status, 0, tsc.stdout + tsc.stderr);
+  server = createServer((req, res) => handler(hub, port, path.join(out, 'app.js'))(req, res));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   port = (server.address() as AddressInfo).port;
 });
@@ -122,7 +130,7 @@ const status = (p: string, host: string, method = 'GET') =>
     req.end();
   });
 
-test('server serves the page, the stripped client and the state, with a strict CSP', async () => {
+test('server serves the page, the compiled client and the state, with a strict CSP', async () => {
   const page = await get('/');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'; script-src 'self'/);
@@ -130,7 +138,7 @@ test('server serves the page, the stripped client and the state, with a strict C
   const js = await get('/app.js');
   assert.equal(js.headers.get('content-type'), 'text/javascript; charset=utf-8');
   const code = await js.text();
-  assert.ok(!/interface State|: string\b/.test(code), 'types are stripped');
+  assert.ok(!/interface State|: string\b/.test(code), 'compiled to JavaScript');
   new Function(code.replace(/^\s*import .*$/gm, '')); // parses as JavaScript
   const state = (await (await get('/api/state?project=ops')).json()) as { project: string };
   assert.equal(state.project, 'ops');
@@ -143,4 +151,16 @@ test('server is read-only and only answers to localhost', async () => {
   assert.equal(await status('/', `localhost:${port}`), 200);
   assert.equal(await status('/.env', `127.0.0.1:${port}`), 404);
   assert.equal(await status('/../../factory.config.yaml', `127.0.0.1:${port}`), 404);
+});
+
+test('server says how to build the client when it is missing', async () => {
+  const s = createServer((req, res) => handler(hub, 1, path.join(hub, 'no-such-build', 'app.js'))(req, res));
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+  const p = (s.address() as AddressInfo).port;
+  s.removeAllListeners('request');
+  s.on('request', (req, res) => handler(hub, p, path.join(hub, 'no-such-build', 'app.js'))(req, res));
+  const res = await fetch(`http://127.0.0.1:${p}/app.js`);
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /make ui/);
+  s.close();
 });

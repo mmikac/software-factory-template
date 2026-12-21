@@ -29,4 +29,4 @@ Usage is recorded for headless runs (`make pick`); an interactive `/pick` record
 ## Code
 - `server/server.ts`: `node:http`, binds 127.0.0.1, accepts only `localhost`/`127.0.0.1` Host headers, GET and HEAD only, strict Content-Security-Policy.
 - `server/data.ts`: builds the page's state from the files above (tested in `server/data.test.ts`).
-- `client/index.html`, `client/app.ts`: the page. `app.ts` is TypeScript served with its types stripped by Node (no build step). Ticket text is untrusted: it is only ever set as text, and links are made only for http(s) URLs.
+- `client/index.html`, `client/app.ts`: the page. `app.ts` is TypeScript compiled by `tsc` (`make ui-build`, which `make ui` runs first) into `.factory/ui/app.js`; no bundler, no runtime dependencies. Ticket text is untrusted: it is only ever set as text, and links are made only for http(s) URLs.

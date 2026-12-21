@@ -1,5 +1,5 @@
 {
-  "//": "Type check for the Factory UI client (browser code; served with its types stripped by server.ts).",
+  "//": "The Factory UI client (browser code). make typecheck checks it; make ui-build compiles it to .factory/ui/app.js (--noEmit false --outDir).",
   "compilerOptions": {
     "target": "es2023",
     "lib": ["es2023", "dom", "dom.iterable"],
@@ -8,6 +8,7 @@
     "types": [],
     "strict": true,
     "noEmit": true,
+    "rootDir": "client",
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,

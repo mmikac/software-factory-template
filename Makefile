@@ -10,7 +10,7 @@ MAKEFLAGS += --no-print-directory
 
 .PHONY: help init add-project projects install lint typecheck test check \
   wt wt-clean claude pick skills-update budget budget-reset \
-  scan graph security ui connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
+  scan graph security ui ui-build connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -97,8 +97,11 @@ graph: ## Build the project's code graph across all its repos (graphify): make g
 security: ## Secret scan, new dependency advisories, licenses of new deps: make security T=<ID> [P=<project>]
 	@test -n "$(T)" || { echo "usage: make security T=<TICKET-ID> [P=<project>]"; exit 2; }
 	@p="$$($(RESOLVE) --ticket "$(T)")"; node scripts/factory/security.ts "$$p" "$(T)"
-ui: ## The Factory UI on http://localhost:<ui.port> (read-only): make ui
+ui-build: ## Compile the Factory UI client to .factory/ui/app.js
 	@scripts/check/node-version.sh
+	@pnpm exec tsc -p tools/factory-ui/tsconfig.json --noEmit false --outDir .factory/ui
+
+ui: ui-build ## The Factory UI on http://localhost:<ui.port> (read-only): make ui
 	@node tools/factory-ui/server/server.ts
 connect: ## Add a tool to one project as an MCP server: make connect P=<project> NAME=<name> URL=<https://...>
 	@test -n "$(NAME)" -a -n "$(URL)" || { echo "usage: make connect P=<project> NAME=<name> URL=<https://...>"; exit 2; }

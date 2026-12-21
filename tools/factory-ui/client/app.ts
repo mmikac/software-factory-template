@@ -1,4 +1,4 @@
-// The Factory UI client. Served by server.ts with its types stripped.
+// The Factory UI client. Compiled by tsc (make ui-build) and served by server.ts.
 // Every string from the server can come from ticket text: it is only ever set as
 // text (h() uses textContent) and links are only made for http(s) URLs.
 
