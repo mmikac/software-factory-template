@@ -186,6 +186,13 @@ test('stop hook allows the stop when make check passes', () => {
   assert.equal(stop(dir, { session_id: 's1', stop_hook_active: false }).status, 0);
 });
 
+test('stop hook lets read-only runs (the UI chat) stop without checks', () => {
+  const dir = stopRepo('check:\n\t@echo should-not-run; exit 1\n');
+  const r = spawnSync('bash', [stopHook], { input: JSON.stringify({ session_id: 'ro', stop_hook_active: false }), env: { ...process.env, CLAUDE_PROJECT_DIR: dir, FACTORY_READ_ONLY_RUN: '1' }, encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stderr, /should-not-run/);
+});
+
 test('stop hook blocks with exit 2 when make check fails, then gives up after max_fix_rounds', () => {
   const dir = stopRepo('check:\n\t@echo boom; exit 1\n');
   const first = stop(dir, { session_id: 's2', stop_hook_active: false });

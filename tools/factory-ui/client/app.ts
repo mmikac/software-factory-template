@@ -1,6 +1,6 @@
-// The Factory UI client. Compiled by tsc (make ui-build) and served by server.ts.
-// Every string from the server can come from ticket text: it is only ever set as
-// text (h() uses textContent) and links are only made for http(s) URLs.
+// The Factory UI client: one page. Compiled by tsc (make ui-build) and served by server.ts.
+// Every string from the server can come from ticket text or the advisor: it is only ever
+// set as text (h() uses textContent) and links are only made for http(s) URLs.
 
 type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
 type TicketState = 'working' | 'waiting' | 'blocked' | 'failed' | 'done' | 'idle';
@@ -42,13 +42,23 @@ interface State {
   stages: Stage[];
   tickets: Ticket[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
-  usage: {
-    totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null };
-    byDay: { day: string; input: number; output: number; costUsd: number }[];
-    byModel: { model: string; input: number; output: number; costUsd: number }[];
-    byAgent: { agent: string; runs: number; minutes: number }[];
-  };
+  usage: { totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null } };
   feed: FactoryEvent[];
+}
+interface ChatMessage {
+  role: 'human' | 'advisor';
+  text: string;
+  at: string;
+}
+interface Thread {
+  ticket: string;
+  title?: string;
+  url?: string;
+  status: 'open' | 'resolved' | 'done';
+  questions: string[];
+  messages: ChatMessage[];
+  summary?: string;
+  resolvedAt?: string;
 }
 
 type Child = Node | string | number | null | undefined | false;
@@ -64,12 +74,12 @@ function h(tag: string, attrs: Record<string, string | boolean | ((e: Event) => 
   return el;
 }
 
-function link(url: string | null, text: string): Node {
+function link(url: string | null | undefined, text: string): Node {
   return url && /^https?:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : document.createTextNode(text);
 }
 
 const fmt = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-const ago = (iso: string | null): string => {
+const ago = (iso: string | null | undefined): string => {
   if (!iso) return '-';
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? 'now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
@@ -77,12 +87,24 @@ const ago = (iso: string | null): string => {
 const STATE_LABEL: Record<TicketState, string> = { working: 'working', waiting: 'needs you', blocked: 'blocked', failed: 'failed', done: 'shipped', idle: 'stale' };
 const pill = (t: Ticket) => h('span', { class: `pill ${t.state}` }, STATE_LABEL[t.state]);
 
+const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"]')?.content ?? '';
 let state: State | null = null;
-let tab = 'floor';
+let chats: Thread[] = [];
 let selectedStage: StageId | null = null;
-let openTicket: string | null = null;
+/** What the drawer shows: a ticket's details or its chat. */
+let drawerView: { kind: 'ticket' | 'chat'; id: string } | null = null;
+let busy = false;
+let chatError = '';
+let draft: string | null = null;
 const main = document.getElementById('main')!;
 const drawer = document.getElementById('drawer')!;
+
+async function api<T>(p: string, body?: unknown): Promise<T> {
+  const res = await fetch(p, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory-token': TOKEN }, body: JSON.stringify(body) });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
+  return data;
+}
 
 // ---- Factory floor ---------------------------------------------------------------
 
@@ -117,6 +139,7 @@ function building(s: Stage, tickets: Ticket[]): HTMLElement {
 
 function ticketTable(tickets: Ticket[], empty: string): HTMLElement {
   if (!tickets.length) return h('p', { class: 'empty' }, empty);
+  const open = (id: string) => openDrawer('ticket', id);
   return h(
     'div',
     { class: 'panel' },
@@ -130,7 +153,7 @@ function ticketTable(tickets: Ticket[], empty: string): HTMLElement {
         ...tickets.map((t) =>
           h(
             'tr',
-            { class: 'row', tabindex: '0', onclick: () => openDrawer(t.id), onkeydown: (e: Event) => (e as KeyboardEvent).key === 'Enter' && openDrawer(t.id) },
+            { class: 'row', tabindex: '0', onclick: () => open(t.id), onkeydown: (e: Event) => (e as KeyboardEvent).key === 'Enter' && open(t.id) },
             h('td', {}, h('code', {}, t.id)),
             h('td', {}, t.title ?? '-'),
             h('td', {}, t.step ?? '-'),
@@ -144,222 +167,229 @@ function ticketTable(tickets: Ticket[], empty: string): HTMLElement {
   );
 }
 
-function floorView(s: State): HTMLElement {
-  const stage = s.stages.find((x) => x.id === selectedStage);
-  const list = stage ? s.tickets.filter((t) => t.stage === stage.id) : s.tickets.filter((t) => t.state !== 'done').slice(0, 20);
-  return h(
-    'div',
-    {},
-    h('div', { class: 'floor' }, ...s.stages.map((x) => building(x, s.tickets))),
-    h('div', { class: 'belt', 'aria-hidden': 'true' }),
-    h(
-      'div',
-      { class: 'legend' },
-      ...(['working', 'waiting', 'blocked', 'idle'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st])),
-    ),
-    h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Tickets in the factory'),
-    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Start one with make claude, then /pick <ID>.'),
-    h('h2', {}, 'Recent activity'),
-    s.feed.length
-      ? h(
-          'div',
-          { class: 'panel' },
-          h('ul', { class: 'feed' }, ...s.feed.slice(0, 15).map((e) => h('li', {}, h('time', {}, ago(e.at)), h('button', { onclick: () => openDrawer(e.ticket) }, h('code', {}, e.ticket)), h('span', {}, e.step), e.note ? h('span', { style: 'color:var(--muted)' }, e.note) : null))),
-        )
-      : h('p', { class: 'empty' }, 'No activity yet.'),
-  );
-}
+// ---- Needs you -----------------------------------------------------------------------
 
-// ---- Needs attention -----------------------------------------------------------------
-
-function attentionView(s: State): HTMLElement {
-  const by = (ids: string[]) => s.tickets.filter((t) => ids.includes(t.id));
-  const block = (title: string, ids: string[], empty: string, why: (t: Ticket) => string) =>
-    h(
-      'section',
-      {},
-      h('h2', {}, `${title} (${ids.length})`),
-      ids.length
-        ? h(
-            'div',
-            { class: 'panel' },
-            h(
-              'table',
-              {},
-              h(
-                'tbody',
-                {},
-                ...by(ids).map((t) =>
-                  h('tr', { class: 'row', onclick: () => openDrawer(t.id) }, h('td', {}, h('code', {}, t.id), h('div', {}, t.title ?? '')), h('td', {}, why(t)), h('td', {}, t.url ? link(t.url, 'ticket ↗') : '', ...t.repos.filter((r) => r.pr).map((r) => h('div', {}, link(r.pr, `${r.name} PR ↗`))))),
-                ),
-              ),
-            ),
-          )
-        : h('p', { class: 'empty' }, empty),
-    );
-  const WAIT: Record<string, string> = { 'needs-input': 'answer the questions', 'plan-review': 'approve the plan', 'in-review': 'review and merge the PRs' };
-  return h(
-    'div',
-    { class: 'grid3' },
-    block('Waiting for you', s.attention.waiting, 'Nothing waits for you.', (t) => WAIT[t.step ?? ''] ?? t.step ?? ''),
-    block('Failed or blocked', s.attention.failed, 'Nothing failed.', (t) => t.budget.reason ?? t.events[t.events.length - 1]?.note ?? t.step ?? ''),
-    block('Stale (no activity for 48 h)', s.attention.stale, 'Nothing is stale.', (t) => `${t.step ?? '-'} · ${ago(t.updatedAt)}`),
-  );
-}
-
-// ---- Usage & projects ----------------------------------------------------------------
-
-function usageView(s: State): HTMLElement {
-  const u = s.usage;
-  const tile = (k: string, v: string) => h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v));
-  const maxDay = Math.max(1, ...u.byDay.map((d) => d.input + d.output));
-  return h(
-    'div',
-    {},
-    h(
-      'div',
-      { class: 'tiles' },
-      tile('Runs', String(u.totals.runs)),
-      tile('Tokens in', fmt.format(u.totals.input + u.totals.cacheWrite)),
-      tile('Tokens out', fmt.format(u.totals.output)),
-      tile('Cache reads', fmt.format(u.totals.cacheRead)),
-      tile('Cost', `$${u.totals.costUsd.toFixed(2)}`),
-      tile('Passed checks first time', u.totals.firstPassRate === null ? '-' : `${u.totals.firstPassRate}%`),
-    ),
-    h('h2', {}, `Tokens per day, last ${u.byDay.length} days (in + out)`),
-    u.totals.runs
-      ? h(
-          'div',
-          { class: 'panel' },
-          h('div', { class: 'chart', role: 'img', 'aria-label': 'Tokens per day; the table below has the values' }, ...u.byDay.map((d) => {
-            const bar = h('div', { class: 'bar', title: `${d.day}: ${fmt.format(d.input)} in, ${fmt.format(d.output)} out, $${d.costUsd.toFixed(2)}` });
-            bar.style.height = `${Math.max(2, ((d.input + d.output) / maxDay) * 100)}%`;
-            return bar;
-          })),
-          h('div', { class: 'axis' }, h('span', {}, u.byDay[0].day), h('span', {}, `max ${fmt.format(maxDay)}`), h('span', {}, u.byDay[u.byDay.length - 1].day)),
-        )
-      : h('p', { class: 'empty' }, 'No runs recorded yet. Usage comes from make pick runs.'),
-    h(
-      'div',
-      { class: 'grid3' },
-      h('section', {}, h('h2', {}, 'By model'), table(['Model', 'In', 'Out', 'Cost'], u.byModel.map((m) => [m.model, fmt.format(m.input), fmt.format(m.output), `$${m.costUsd.toFixed(2)}`]))),
-      h('section', {}, h('h2', {}, 'By agent'), table(['Agent', 'Runs', 'Minutes'], u.byAgent.map((a) => [a.agent, String(a.runs), String(a.minutes)]))),
+function needsYou(s: State): HTMLElement {
+  const open = chats.filter((c) => c.status === 'open');
+  const byId = (id: string) => s.tickets.find((t) => t.id === id);
+  const WAIT: Record<string, [string, string]> = { 'plan-review': ['approve the plan', 'in the tracker'], 'in-review': ['review and merge the PRs', 'on GitHub'] };
+  const rows: HTMLElement[] = [
+    ...open.map((c) =>
       h(
-        'section',
-        {},
-        h('h2', {}, `Repos of ${s.project?.name ?? '-'}`),
-        table(['Repo', 'Role'], (s.project?.repos ?? []).map((r) => [link(r.url, r.name), r.role])),
+        'li',
+        { class: 'need' },
+        h('span', { class: 'pill waiting' }, 'questions'),
+        h('code', {}, c.ticket),
+        h('span', { class: 'what' }, c.title ?? byId(c.ticket)?.title ?? '', h('span', { class: 'muted' }, ` · ${c.questions.length} open question${c.questions.length === 1 ? '' : 's'}`)),
+        h('button', { class: 'primary', onclick: () => openDrawer('chat', c.ticket) }, c.messages.length ? 'Continue chat' : 'Answer in chat'),
       ),
     ),
-    h('h2', {}, 'Budgets per ticket'),
-    table(
-      ['Ticket', 'Tokens', 'Fix rounds', 'Cost', 'State'],
-      s.tickets.filter((t) => t.budget.tokens || t.budget.fixRounds).map((t) => {
-        const share = Math.min(1, t.budget.tokens / t.budget.maxTokens);
-        const meter = h('div', { class: `meter${share > 0.8 ? ' hot' : ''}`, title: `${fmt.format(t.budget.tokens)} of ${fmt.format(t.budget.maxTokens)}` }, h('div', {}));
-        (meter.firstChild as HTMLElement).style.width = `${share * 100}%`;
-        return [h('code', {}, t.id), h('div', {}, meter, `${fmt.format(t.budget.tokens)} / ${fmt.format(t.budget.maxTokens)}`), `${t.budget.fixRounds} / ${t.budget.maxFixRounds}`, `$${t.budget.costUsd.toFixed(2)}`, pill(t)];
+    ...s.attention.waiting
+      .map(byId)
+      .filter((t): t is Ticket => !!t && !!WAIT[t.step ?? ''])
+      .map((t) => {
+        const [what, where] = WAIT[t.step ?? ''];
+        const target = t.step === 'in-review' ? t.repos.find((r) => r.pr)?.pr ?? t.url : t.url;
+        return h('li', { class: 'need' }, h('span', { class: 'pill waiting' }, 'you'), h('code', {}, t.id), h('span', { class: 'what' }, t.title ?? '', h('span', { class: 'muted' }, ` · ${what} ${where}`)), link(target, 'Open ↗'));
       }),
-    ),
+    ...s.attention.failed
+      .map(byId)
+      .filter((t): t is Ticket => !!t)
+      .map((t) =>
+        h('li', { class: 'need' }, h('span', { class: `pill ${t.state}` }, STATE_LABEL[t.state]), h('code', {}, t.id), h('span', { class: 'what' }, t.title ?? '', h('span', { class: 'muted' }, ` · ${t.budget.reason ?? t.events.at(-1)?.note ?? t.step ?? ''}`)), h('button', { onclick: () => openDrawer('ticket', t.id) }, 'Details')),
+      ),
+  ];
+  return rows.length ? h('ul', { class: 'panel needs' }, ...rows) : h('p', { class: 'empty' }, 'Nothing needs you right now.');
+}
+
+// ---- Page ------------------------------------------------------------------------------
+
+function page(s: State): HTMLElement {
+  const stage = s.stages.find((x) => x.id === selectedStage);
+  const list = stage ? s.tickets.filter((t) => t.stage === stage.id) : s.tickets.filter((t) => t.state !== 'done').slice(0, 20);
+  const needCount = chats.filter((c) => c.status === 'open').length + s.attention.waiting.filter((id) => !chats.some((c) => c.ticket === id && c.status === 'open')).length + s.attention.failed.length;
+  return h(
+    'div',
+    {},
+    h('h2', {}, `Needs you${needCount ? ` (${needCount})` : ''}`),
+    needsYou(s),
+    h('h2', {}, 'Factory floor'),
+    h('div', { class: 'floor' }, ...s.stages.map((x) => building(x, s.tickets))),
+    h('div', { class: 'belt', 'aria-hidden': 'true' }),
+    h('div', { class: 'legend' }, ...(['working', 'waiting', 'blocked', 'idle'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st]))),
+    h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Tickets in the factory'),
+    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Start one with make claude, then /pick <ID>.'),
   );
 }
 
-function table(head: string[], rows: (Node | string)[][]): HTMLElement {
-  if (!rows.length) return h('p', { class: 'empty' }, 'No data yet.');
-  return h('div', { class: 'panel' }, h('table', {}, h('thead', {}, h('tr', {}, ...head.map((x) => h('th', {}, x)))), h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c)))))));
+function usageLine(s: State): string {
+  const u = s.usage.totals;
+  if (!u.runs) return 'no runs yet';
+  return `${u.runs} runs · ${fmt.format(u.input + u.cacheWrite)} in / ${fmt.format(u.output)} out · $${u.costUsd.toFixed(2)}${u.firstPassRate === null ? '' : ` · ${u.firstPassRate}% passed checks first time`}`;
 }
 
-// ---- Ticket drawer -----------------------------------------------------------------
+// ---- Drawer: ticket details or chat ------------------------------------------------------
 
-const FLOW = ['triage', 'questions', 'plan', 'plan-review', 'tests', 'code', 'checks', 'review', 'compliance', 'pr', 'ci', 'in-review', 'merged'];
-
-function openDrawer(id: string): void {
-  openTicket = id;
+function openDrawer(kind: 'ticket' | 'chat', id: string): void {
+  drawerView = { kind, id };
+  chatError = '';
+  draft = null;
   renderDrawer();
 }
 
+function closeDrawer(): void {
+  drawerView = null;
+  renderDrawer();
+}
+
+const FLOW = ['triage', 'questions', 'needs-input', 'plan', 'plan-review', 'tests', 'code', 'checks', 'review', 'compliance', 'pr', 'ci', 'in-review', 'merged'];
+
+function ticketDrawer(t: Ticket): Child[] {
+  const seen = new Set(t.events.map((e) => e.step));
+  const chat = chats.find((c) => c.ticket === t.id);
+  return [
+    h('div', {}, h('code', {}, t.id), ' ', pill(t)),
+    h('h3', {}, t.title ?? 'Untitled'),
+    h('div', {}, link(t.url, 'Open the ticket ↗'), chat ? h('button', { class: 'linkish', onclick: () => openDrawer('chat', t.id) }, chat.status === 'open' ? ' · Answer the questions' : ' · The questions chat') : null),
+    h('div', { class: 'steps' }, ...FLOW.map((st) => h('span', { class: st === t.step ? 'now' : seen.has(st) ? 'done' : '' }, st))),
+    h('h2', {}, 'Repos and pull requests'),
+    t.repos.length
+      ? h('div', { class: 'panel' }, h('table', {}, h('tbody', {}, ...t.repos.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, h('code', {}, r.branch ?? '-')), h('td', {}, r.pr ? link(r.pr, 'PR ↗') : '-'))))))
+      : h('p', { class: 'empty' }, 'No worktrees or PRs yet.'),
+    h('h2', {}, 'Budget'),
+    h('p', {}, `${fmt.format(t.budget.tokens)} of ${fmt.format(t.budget.maxTokens)} tokens · fix rounds ${t.budget.fixRounds} of ${t.budget.maxFixRounds} · $${t.budget.costUsd.toFixed(2)}${t.budget.blocked ? ` · blocked: ${t.budget.reason ?? 'yes'}` : ''}`),
+    h('h2', {}, 'Timeline'),
+    t.events.length
+      ? h('div', { class: 'panel' }, h('ul', { class: 'feed' }, ...[...t.events].reverse().map((e) => h('li', {}, h('time', {}, ago(e.at)), h('span', {}, e.step), e.note ? h('span', { class: 'muted' }, e.note) : null))))
+      : h('p', { class: 'empty' }, 'No events yet.'),
+    t.evidence.compliance || t.evidence.security ? h('h2', {}, 'Compliance evidence') : null,
+    t.evidence.compliance || t.evidence.security ? h('pre', { class: 'evidence' }, [t.evidence.compliance, t.evidence.security].filter(Boolean).join('\n\n')) : null,
+  ];
+}
+
+function chatDrawer(c: Thread): Child[] {
+  const log = h(
+    'div',
+    { class: 'chatlog', 'aria-live': 'polite' },
+    ...c.messages.map((m) => h('div', { class: `msg ${m.role}` }, h('div', { class: 'who' }, m.role === 'human' ? 'You' : 'Advisor', ' · ', ago(m.at)), h('div', { class: 'text' }, m.text))),
+    busy ? h('div', { class: 'msg advisor pending' }, 'The advisor is thinking…') : null,
+  );
+  const intro = [
+    h('div', {}, h('code', {}, c.ticket), ' ', h('span', { class: `pill ${c.status === 'open' ? 'waiting' : 'done'}` }, c.status === 'open' ? 'open questions' : 'resolved')),
+    h('h3', {}, c.title ?? 'Questions before planning'),
+    h('div', {}, link(c.url, 'Open the ticket ↗')),
+    h('h2', {}, 'The advisor asks'),
+    h('ol', { class: 'questions' }, ...c.questions.map((q) => h('li', {}, q))),
+    h('p', { class: 'muted' }, 'This chat stays in the factory. Only the summary you confirm is posted on the ticket.'),
+    h('h2', {}, 'Chat'),
+    c.messages.length || busy ? log : h('p', { class: 'empty' }, 'Answer the questions, or ask the advisor what the code does today.'),
+    chatError ? h('p', { class: 'error', role: 'alert' }, chatError) : null,
+  ];
+  if (c.status !== 'open') return [...intro, h('h2', {}, 'Summary posted on the ticket'), h('pre', { class: 'evidence' }, c.summary ?? '')];
+
+  if (draft !== null) {
+    const area = h('textarea', { rows: '14', 'aria-label': 'Summary to post on the ticket', maxlength: '8000' }) as HTMLTextAreaElement;
+    area.value = draft;
+    area.addEventListener('input', () => (draft = area.value));
+    return [
+      ...intro,
+      h('h2', {}, 'Summary for the ticket'),
+      h('p', { class: 'muted' }, 'Edit it if needed. Posting adds it as one comment on the ticket and lets /pick write the plan.'),
+      area,
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { class: 'primary', disabled: busy, onclick: () => void act(c.ticket, 'resolve', { summary: area.value }) }, 'Post summary on the ticket'),
+        h('button', { disabled: busy, onclick: () => ((draft = null), renderDrawer()) }, 'Back to the chat'),
+      ),
+    ];
+  }
+
+  const input = h('textarea', { rows: '3', placeholder: 'Your answer or question…', 'aria-label': 'Message to the advisor', maxlength: '4000' }) as HTMLTextAreaElement;
+  const sendIt = () => {
+    if (input.value.trim()) void act(c.ticket, 'message', { text: input.value });
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sendIt();
+  });
+  return [
+    ...intro,
+    input,
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { class: 'primary', disabled: busy, onclick: sendIt }, 'Send'),
+      h('button', { disabled: busy || !c.messages.length, title: 'The advisor drafts a summary for you to check', onclick: () => void act(c.ticket, 'summary', {}) }, 'Resolve…'),
+      h('span', { class: 'muted' }, 'Ctrl/⌘ + Enter sends'),
+    ),
+  ];
+}
+
+async function act(ticket: string, action: 'message' | 'summary' | 'resolve', body: Record<string, string>): Promise<void> {
+  if (busy) return;
+  busy = true;
+  chatError = '';
+  renderDrawer();
+  try {
+    if (action === 'summary') {
+      draft = (await api<{ draft: string }>(`/api/chat/${ticket}/summary`, body)).draft;
+    } else {
+      const t = await api<Thread>(`/api/chat/${ticket}/${action}`, body);
+      chats = [t, ...chats.filter((c) => c.ticket !== t.ticket)];
+      if (action === 'resolve') draft = null;
+    }
+  } catch (e) {
+    chatError = (e as Error).message;
+  } finally {
+    busy = false;
+    renderDrawer();
+    render();
+  }
+}
+
 function renderDrawer(): void {
-  const t = state?.tickets.find((x) => x.id === openTicket);
-  if (!t) {
+  const v = drawerView;
+  const chat = v?.kind === 'chat' ? chats.find((c) => c.ticket === v.id) : undefined;
+  const ticket = v?.kind === 'ticket' ? state?.tickets.find((t) => t.id === v.id) : undefined;
+  if (!chat && !ticket) {
     drawer.hidden = true;
     return;
   }
-  const seen = new Set(t.events.map((e) => e.step));
-  drawer.replaceChildren(
-    h('button', { class: 'close', 'aria-label': 'Close', onclick: () => ((openTicket = null), renderDrawer()) }, '×'),
-    h('div', {}, h('code', {}, t.id), ' ', pill(t)),
-    h('h3', {}, t.title ?? 'Untitled'),
-    h('div', {}, link(t.url, 'Open the ticket ↗')),
-    h('div', { class: 'steps' }, ...FLOW.map((st) => h('span', { class: st === t.step ? 'now' : seen.has(st) ? 'done' : '' }, st))),
-    h('h2', {}, 'Repos and pull requests'),
-    t.repos.length ? table(['Repo', 'Branch', 'PR'], t.repos.map((r) => [r.name, r.branch ?? '-', r.pr ? link(r.pr, 'PR ↗') : '-'])) : h('p', { class: 'empty' }, 'No worktrees or PRs yet.'),
-    h('h2', {}, 'Budget'),
-    h(
-      'dl',
-      { class: 'kv' },
-      h('dt', {}, 'Tokens'),
-      h('dd', {}, `${fmt.format(t.budget.tokens)} of ${fmt.format(t.budget.maxTokens)}`),
-      h('dt', {}, 'Fix rounds'),
-      h('dd', {}, `${t.budget.fixRounds} of ${t.budget.maxFixRounds}`),
-      h('dt', {}, 'Cost'),
-      h('dd', {}, `$${t.budget.costUsd.toFixed(2)}`),
-      t.budget.blocked ? h('dt', {}, 'Blocked') : null,
-      t.budget.blocked ? h('dd', {}, t.budget.reason ?? 'yes') : null,
-    ),
-    h('h2', {}, 'Timeline'),
-    t.events.length
-      ? h('div', { class: 'panel' }, h('ul', { class: 'feed' }, ...[...t.events].reverse().map((e) => h('li', {}, h('time', {}, ago(e.at)), h('span', {}, e.step), e.note ? h('span', { style: 'color:var(--muted)' }, e.note) : null))))
-      : h('p', { class: 'empty' }, 'No events yet.'),
-    h('h2', {}, 'Compliance evidence'),
-    t.evidence.compliance || t.evidence.security
-      ? h('pre', { class: 'evidence' }, [t.evidence.compliance, t.evidence.security].filter(Boolean).join('\n\n'))
-      : h('p', { class: 'empty' }, 'Written when the ticket reaches Quality.'),
-  );
+  // Don't wipe what the human is typing on a background refresh.
+  const typing = drawer.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement;
+  if (typing && !busy) return;
+  drawer.replaceChildren(h('button', { class: 'close', 'aria-label': 'Close', onclick: closeDrawer }, '×'), ...(chat ? chatDrawer(chat) : ticketDrawer(ticket!)).filter((c): c is Node | string => c instanceof Node || typeof c === 'string'));
+  drawer.setAttribute('aria-label', chat ? `Questions for ${chat.ticket}` : 'Ticket details');
   drawer.hidden = false;
+  drawer.querySelector('.chatlog')?.scrollTo({ top: 1e9 });
 }
-
-// ---- Shell ----------------------------------------------------------------------------
 
 function render(): void {
   if (!state) return;
   const s = state;
   document.getElementById('project')!.textContent = s.project ? `${s.project.name} · ${s.project.board}` : '';
-  const att = s.attention.waiting.length + s.attention.failed.length;
-  const badge = document.getElementById('att-count')!;
-  badge.hidden = att === 0;
-  badge.textContent = String(att);
+  document.getElementById('usage')!.textContent = usageLine(s);
   document.getElementById('updated')!.textContent = `updated ${new Date(s.generatedAt).toLocaleTimeString()}`;
-  for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   if (!s.project) {
     main.replaceChildren(h('p', { class: 'empty' }, 'This factory has no project yet. Run make init, then make scan and make graph.'));
     return;
   }
-  main.replaceChildren(tab === 'floor' ? floorView(s) : tab === 'attention' ? attentionView(s) : usageView(s));
-  if (openTicket) renderDrawer();
+  main.replaceChildren(page(s));
+  if (drawerView) renderDrawer();
 }
 
 async function load(): Promise<void> {
   try {
-    const res = await fetch('/api/state');
-    if (!res.ok) throw new Error(`${res.status}`);
-    state = (await res.json()) as State;
+    [state, chats] = await Promise.all([api<State>('/api/state'), api<Thread[]>('/api/chats')]);
     render();
   } catch (e) {
+    console.error(e);
     document.getElementById('updated')!.textContent = `offline (${(e as Error).message})`;
   }
 }
 
-for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
-  b.addEventListener('click', () => {
-    tab = b.dataset.tab ?? 'floor';
-    render();
-  });
-}
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && openTicket) {
-    openTicket = null;
-    renderDrawer();
-  }
+  if (e.key === 'Escape' && drawerView && !busy) closeDrawer();
 });
 void load();
 setInterval(() => void load(), 10_000);

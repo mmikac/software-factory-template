@@ -103,7 +103,7 @@ before(async () => {
   const out = mkdtempSync(path.join(tmpdir(), 'factory-ui-build-'));
   const tsc = spawnSync(path.join(root, 'node_modules', '.bin', 'tsc'), ['-p', path.join(root, 'tools/factory-ui/tsconfig.json'), '--noEmit', 'false', '--outDir', out], { encoding: 'utf8' });
   assert.equal(tsc.status, 0, tsc.stdout + tsc.stderr);
-  server = createServer((req, res) => handler(hub, port, path.join(out, 'app.js'))(req, res));
+  server = createServer((req, res) => handler(hub, port, { clientFile: path.join(out, 'app.js'), token: 'test-token' })(req, res));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   port = (server.address() as AddressInfo).port;
 });
@@ -125,7 +125,9 @@ test('server serves the page, the compiled client and the state, with a strict C
   const page = await get('/');
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'; script-src 'self'/);
-  assert.match(await page.text(), /<script src="\/app.js"/);
+  const html = await page.text();
+  assert.match(html, /<script src="\/app.js"/);
+  assert.match(html, /name="factory-token" content="test-token"/, 'the page carries the request token');
   const js = await get('/app.js');
   assert.equal(js.headers.get('content-type'), 'text/javascript; charset=utf-8');
   const code = await js.text();
@@ -135,8 +137,9 @@ test('server serves the page, the compiled client and the state, with a strict C
   assert.equal(state.project.name, 'shop');
 });
 
-test('server is read-only and only answers to localhost', async () => {
+test('server only answers to localhost, and only the chat routes accept POST', async () => {
   assert.equal((await get('/api/state', { method: 'POST' })).status, 405);
+  assert.equal((await get('/api/state', { method: 'PUT' })).status, 405);
   assert.equal(await status('/', 'evil.example'), 421);
   assert.equal(await status('/', `evil.example:${port}`), 421);
   assert.equal(await status('/', `localhost:${port}`), 200);
@@ -145,11 +148,11 @@ test('server is read-only and only answers to localhost', async () => {
 });
 
 test('server says how to build the client when it is missing', async () => {
-  const s = createServer((req, res) => handler(hub, 1, path.join(hub, 'no-such-build', 'app.js'))(req, res));
+  const s = createServer((req, res) => handler(hub, 1, { clientFile: path.join(hub, 'no-such-build', 'app.js') })(req, res));
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
   const p = (s.address() as AddressInfo).port;
   s.removeAllListeners('request');
-  s.on('request', (req, res) => handler(hub, p, path.join(hub, 'no-such-build', 'app.js'))(req, res));
+  s.on('request', (req, res) => handler(hub, p, { clientFile: path.join(hub, 'no-such-build', 'app.js') })(req, res));
   const res = await fetch(`http://127.0.0.1:${p}/app.js`);
   assert.equal(res.status, 503);
   assert.match(await res.text(), /make ui/);

@@ -50,8 +50,9 @@ Map board status names through `statuses` (`project.yaml` `settings.statuses`, e
 | Status | Condition | Step |
 |---|---|---|
 | `todo` | | **Refine** (4.1) |
-| `needs_input` | a human comment is newer than the last agent comment | **Refine** (4.1, skip triage) |
-| `needs_input` | no new human comment | nothing to do; release lock, stop |
+| `needs_input` | the ticket's chat is resolved (`node scripts/factory/chat.ts show <ID>` → `"status": "resolved"`) | **Refine** (4.1, skip triage), with the chat's summary |
+| `needs_input` | no open chat, and a human comment is newer than the last factory comment | **Refine** (4.1, skip triage) |
+| `needs_input` | the chat is open, or no new human comment | waiting for the human (answers go in the Factory UI chat); release lock, stop |
 | `plan_review` | | waiting for a human to approve; release lock, stop |
 | `ready_for_dev` | in the active cycle / open sprint, or `code_only_in_active_sprint: false` | **Execute** (4.2) |
 | `ready_for_dev` | backlog and `code_only_in_active_sprint: true` | comment "waiting for the active cycle / sprint"; release lock, stop |
@@ -63,8 +64,11 @@ Map board status names through `statuses` (`project.yaml` `settings.statuses`, e
    - `reject-incomplete` → comment listing what's missing (use the template in SETUP.md), set `needs_input`, go to 7.
    - `flag-too-big` → ask **advisor** to split it (sub-tickets), comment on the parent with the split, set `needs_input`, go to 7.
    - `out-of-scope` → comment why, go to 7.
-2. Ask **advisor** to process the ticket (questions or plan). Give it the ticket id and say which: first pass, or follow-up after new human comments.
-3. Set the status the advisor reports: `needs_input` (questions posted) or `plan_review` (plan + test cases written). After `split`, set the parent to `needs_input`.
+2. Ask **advisor** to process the ticket (questions or plan). Give it the ticket id and say which: first pass; follow-up after new human comments; or follow-up after the chat, with the chat's `summary` verbatim (it is already on the ticket as a comment).
+3. The advisor reports:
+   - `needs_input`: it returned its questions (it posts nothing). Write them to `.factory/chat-questions-<ID>.md` and run `node scripts/factory/chat.ts open <ID> .factory/chat-questions-<ID>.md --title "<title>" --url <ticket URL>`. Post what it prints on the ticket as **one** comment (the short note: the questions, and that they are answered in the factory). Set status `needs_input`. Tell the human: answer in the Factory UI (`make ui`), then run `/pick <ID>` again once it is resolved. Never discuss the questions in ticket comments.
+   - `plan_review`: plan + test cases written. If the ticket had a chat, run `node scripts/factory/chat.ts done <ID>`. Set status `plan_review`.
+   - `split`: set the parent to `needs_input`.
 4. Record usage if you know it (`make pick` records it for you). Go to 7.
 
 ### 4.2 Execute (steps 7–11)

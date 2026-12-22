@@ -30,7 +30,7 @@ export interface Stage {
 export const STAGES: Stage[] = [
   { id: 'intake', label: 'Intake', kind: 'stage', who: 'triage · haiku', steps: ['triage'] },
   { id: 'planning', label: 'Planning', kind: 'stage', who: 'advisor · opus', steps: ['questions', 'plan'] },
-  { id: 'approve', label: 'You approve', kind: 'booth', who: 'you · tracker', steps: ['needs-input', 'plan-review'] },
+  { id: 'approve', label: 'You approve', kind: 'booth', who: 'you · chat + tracker', steps: ['needs-input', 'plan-review'] },
   { id: 'build', label: 'Build', kind: 'stage', who: 'coder · sonnet', steps: ['tests', 'code', 'checks'] },
   { id: 'quality', label: 'Quality', kind: 'stage', who: 'reviewer + compliance · opus', steps: ['review', 'compliance'] },
   { id: 'ship', label: 'Ship', kind: 'stage', who: 'coder · sonnet', steps: ['pr', 'ci'] },

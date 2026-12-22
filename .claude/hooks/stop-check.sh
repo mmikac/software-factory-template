@@ -21,6 +21,10 @@ session="$(field session_id)"
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 cd "$root" || exit 0
 
+# Read-only runs change nothing, so there is nothing to check: the Factory UI's chat sets
+# this for the runs it starts with Edit, Write and Bash denied (tools/factory-ui/server/chat.ts).
+if [[ "${FACTORY_READ_ONLY_RUN:-}" == "1" ]]; then exit 0; fi
+
 state_dir="$root/.factory/stop-hook"
 mkdir -p "$state_dir"
 counter="$state_dir/${session:-unknown}.count"
