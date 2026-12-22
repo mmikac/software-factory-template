@@ -1,7 +1,7 @@
 // Self-test for the Claude Code hooks. Run with `make test` (part of `make check`).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -112,48 +112,40 @@ test('blocks edits outside the worktree and to .env', () => {
   assert.equal(run({ tool_name: 'Edit', tool_input: { file_path: path.join(repo, 'src/a.ts') } }).code, 0);
 });
 
-test('a session for one project never reaches another project', () => {
+test('edits go to the factory or a ticket worktree, never the clones in workspace/', () => {
   const ws = mkdtempSync(path.join(tmpdir(), 'guard-ws-'));
-  const asShop = (input: Record<string, unknown>): number | null =>
+  const call = (input: Record<string, unknown>): number | null =>
     spawnSync('node', [guard], {
       input: JSON.stringify({ cwd: repo, ...input }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_PROJECT: 'shop', FACTORY_WORKSPACE: ws },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_WORKSPACE: ws },
       encoding: 'utf8',
     }).status;
-  const read = (file_path: string) => asShop({ tool_name: 'Read', tool_input: { file_path } });
-  assert.equal(read(path.join(repo, 'projects/crm/project.yaml')), 2, 'other project config');
-  assert.equal(read(path.join(ws, 'crm/api/src/a.ts')), 2, 'other project code');
-  assert.equal(asShop({ tool_name: 'Grep', tool_input: { pattern: 'x', path: path.join(ws, 'crm') } }), 2, 'grep into other project');
-  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: 'cat projects/crm/project.yaml' } }), 2, 'shell into other project');
-  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: `ls ${ws}/crm` } }), 2, 'shell into other workspace');
-  assert.equal(read(path.join(repo, 'projects/shop/project.yaml')), 0, 'own project config');
-  assert.equal(read(path.join(ws, 'shop/api/src/a.ts')), 0, 'own project code');
-  assert.equal(read(path.join(repo, 'CLAUDE.md')), 0, 'hub files');
-  assert.equal(asShop({ tool_name: 'Bash', tool_input: { command: 'cat projects/shop/project.yaml' } }), 0, 'shell in own project');
-  assert.equal(bash('cat projects/crm/project.yaml').code, 0, 'no project set: hub session');
-});
-
-test('a project session edits only its ticket worktrees, never the clones', () => {
-  const ws = mkdtempSync(path.join(tmpdir(), 'guard-ws-'));
-  const asShop = (input: Record<string, unknown>): number | null =>
-    spawnSync('node', [guard], {
-      input: JSON.stringify({ cwd: repo, ...input }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_PROJECT: 'shop', FACTORY_WORKSPACE: ws },
-      encoding: 'utf8',
-    }).status;
-  const edit = (file_path: string) => asShop({ tool_name: 'Edit', tool_input: { file_path } });
-  const rm = (command: string) => asShop({ tool_name: 'Bash', tool_input: { command } });
-  assert.equal(edit(path.join(ws, 'shop/.worktrees/SHOP-1/api/src/a.ts')), 0, 'ticket worktree');
-  assert.equal(edit(path.join(ws, 'shop/api/src/a.ts')), 2, 'clone is read-only');
-  assert.equal(edit(path.join(ws, 'shop/.worktrees/SHOP-1/ticket.json')), 0, 'ticket folder file is inside .worktrees');
+  const edit = (file_path: string) => call({ tool_name: 'Edit', tool_input: { file_path } });
+  const sh = (command: string) => call({ tool_name: 'Bash', tool_input: { command } });
+  assert.equal(edit(path.join(ws, '.worktrees/SHOP-1/api/src/a.ts')), 0, 'ticket worktree');
+  assert.equal(edit(path.join(ws, '.worktrees/SHOP-1/ticket.json')), 2, 'the ticket folder itself is not a repo');
+  assert.equal(edit(path.join(ws, 'api/src/a.ts')), 2, 'clone is read-only');
+  assert.equal(edit(path.join(repo, 'profiles/api.yaml')), 0, 'factory files');
   assert.equal(edit('/etc/hosts'), 2, 'outside');
-  assert.equal(rm(`rm -rf ${ws}/shop/.worktrees/SHOP-1/api/dist`), 0, 'build output inside a worktree');
-  assert.equal(rm(`rm -rf ${ws}/shop/.worktrees/SHOP-1/api`), 2, 'the worktree itself');
-  assert.equal(rm(`rm -rf ${ws}/shop/api/dist`), 2, 'inside a clone');
+  assert.equal(call({ tool_name: 'Read', tool_input: { file_path: path.join(ws, 'api/src/a.ts') } }), 0, 'reading a clone is fine');
+  assert.equal(sh(`rm -rf ${ws}/.worktrees/SHOP-1/api/dist`), 0, 'build output inside a worktree');
+  assert.equal(sh(`rm -rf ${ws}/.worktrees/SHOP-1/api`), 2, 'the worktree itself');
+  assert.equal(sh(`rm -rf ${ws}/api/dist`), 2, 'inside a clone');
 });
 
-test('agents may not start Claude for a project', () => {
-  for (const c of ['make claude P=shop', 'make pick T=SHOP-1', 'scripts/factory/claude.sh shop', 'bash scripts/factory/pick.sh SHOP-1']) {
+test('the default workspace is workspace/ inside the factory, and its clones are read-only', () => {
+  const edit = (file_path: string) =>
+    spawnSync('node', [guard], {
+      input: JSON.stringify({ cwd: repo, tool_name: 'Write', tool_input: { file_path } }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: repo, FACTORY_WORKSPACE: '' },
+      encoding: 'utf8',
+    }).status;
+  assert.equal(edit(path.join(repo, 'workspace/api/a.ts')), 2);
+  assert.equal(edit(path.join(repo, 'workspace/.worktrees/SHOP-1/api/a.ts')), 0);
+});
+
+test('agents may not start Claude sessions', () => {
+  for (const c of ['make claude', 'make pick T=SHOP-1', 'make scan', 'scripts/factory/claude.sh', 'bash scripts/factory/pick.sh SHOP-1']) {
     assert.equal(bash(c).code, 2, c);
   }
 });
@@ -205,6 +197,23 @@ test('stop hook blocks with exit 2 when make check fails, then gives up after ma
   assert.match(third.stderr, /circuit-breaker/);
 });
 
+test('stop hook in a factory checks the ticket worktrees, and make check only when the factory itself changed', () => {
+  const dir = stopRepo('check:\n\t@echo factory-check-failed; exit 1\n');
+  writeFileSync(path.join(dir, 'project.yaml'), 'name: shop\ntracker: linear\nkeys: [SHOP]\nrepos: []\n');
+  symlinkSync(path.join(root, 'scripts'), path.join(dir, 'scripts'));
+  symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'));
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  writeFileSync(path.join(dir, '.gitignore'), 'scripts\nnode_modules\nworkspace/\n.factory/\n');
+  spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'add', '.'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: dir });
+  const clean = stop(dir, { session_id: 'f1', stop_hook_active: false });
+  assert.equal(clean.status, 0, `no ticket work and no factory change: ${clean.stderr}`);
+  writeFileSync(path.join(dir, 'notes.md'), 'changed\n');
+  const changed = stop(dir, { session_id: 'f2', stop_hook_active: false });
+  assert.equal(changed.status, 2);
+  assert.match(changed.stderr, /factory-check-failed/);
+});
+
 test('repo root resolves for the real hooks', () => {
   assert.ok(root.length > 0);
 });
@@ -220,7 +229,7 @@ test('agent-log appends subagent events with the ticket, and never blocks', () =
   const send = (input: unknown, extra: Record<string, string> = {}) =>
     spawnSync('node', [agentLog], {
       input: typeof input === 'string' ? input : JSON.stringify(input),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, FACTORY_PROJECT: '', FACTORY_TICKET: '', ...extra },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, FACTORY_TICKET: '', ...extra },
       encoding: 'utf8',
     });
   assert.equal(send({ hook_event_name: 'SubagentStart', agent_type: 'coder', agent_id: 'a1', session_id: 's1' }).status, 0);
@@ -230,8 +239,7 @@ test('agent-log appends subagent events with the ticket, and never blocks', () =
   assert.equal(lines.length, 2);
   assert.deepEqual([lines[0].event, lines[0].agent_type, lines[0].ticket], ['SubagentStart', 'coder', 'ENG-7']);
   assert.equal(lines[1].transcript, '/t.jsonl');
-  assert.equal(lines[0].project, null);
-  send({ hook_event_name: 'SubagentStart', agent_type: 'advisor', agent_id: 'a2' }, { FACTORY_PROJECT: 'shop', FACTORY_TICKET: 'shop-3' });
+  send({ hook_event_name: 'SubagentStart', agent_type: 'advisor', agent_id: 'a2' }, { FACTORY_TICKET: 'shop-3' });
   const last = JSON.parse(readFileSync(path.join(dir, '.factory', 'agents.jsonl'), 'utf8').trim().split('\n').pop() ?? '{}') as Record<string, unknown>;
-  assert.deepEqual([last.project, last.ticket], ['shop', 'SHOP-3']);
+  assert.equal(last.ticket, 'SHOP-3');
 });

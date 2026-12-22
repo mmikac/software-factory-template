@@ -69,7 +69,7 @@ test('rejects malformed ticket ids', () => {
 });
 
 test('factory.config.yaml budgets load', () => {
-  const b = loadBudgets(path.join(root, 'factory.config.yaml'));
+  const b = loadBudgets(root);
   assert.ok(b.maxFixRounds > 0 && b.maxTokensPerTicket > 0 && b.maxTurnsPerStep > 0);
 });
 

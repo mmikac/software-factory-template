@@ -38,8 +38,7 @@ interface Ticket {
 }
 interface State {
   generatedAt: string;
-  projects: { name: string; tracker: string; repos: { name: string; url: string; role: string }[] }[];
-  project: string | null;
+  project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: Stage[];
   tickets: Ticket[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
@@ -84,7 +83,6 @@ let selectedStage: StageId | null = null;
 let openTicket: string | null = null;
 const main = document.getElementById('main')!;
 const drawer = document.getElementById('drawer')!;
-const select = document.getElementById('project') as HTMLSelectElement;
 
 // ---- Factory floor ---------------------------------------------------------------
 
@@ -215,7 +213,6 @@ function usageView(s: State): HTMLElement {
   const u = s.usage;
   const tile = (k: string, v: string) => h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v));
   const maxDay = Math.max(1, ...u.byDay.map((d) => d.input + d.output));
-  const proj = s.projects.find((p) => p.name === s.project);
   return h(
     'div',
     {},
@@ -250,8 +247,8 @@ function usageView(s: State): HTMLElement {
       h(
         'section',
         {},
-        h('h2', {}, `Repos of ${s.project ?? '-'}`),
-        table(['Repo', 'Role'], (proj?.repos ?? []).map((r) => [link(r.url, r.name), r.role])),
+        h('h2', {}, `Repos of ${s.project?.name ?? '-'}`),
+        table(['Repo', 'Role'], (s.project?.repos ?? []).map((r) => [link(r.url, r.name), r.role])),
       ),
     ),
     h('h2', {}, 'Budgets per ticket'),
@@ -326,16 +323,15 @@ function renderDrawer(): void {
 function render(): void {
   if (!state) return;
   const s = state;
-  select.replaceChildren(...s.projects.map((p) => h('option', { value: p.name, selected: p.name === s.project }, `${p.name} (${p.tracker})`)));
-  select.hidden = s.projects.length === 0;
+  document.getElementById('project')!.textContent = s.project ? `${s.project.name} · ${s.project.board}` : '';
   const att = s.attention.waiting.length + s.attention.failed.length;
   const badge = document.getElementById('att-count')!;
   badge.hidden = att === 0;
   badge.textContent = String(att);
   document.getElementById('updated')!.textContent = `updated ${new Date(s.generatedAt).toLocaleTimeString()}`;
   for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  if (!s.projects.length) {
-    main.replaceChildren(h('p', { class: 'empty' }, 'No project linked yet. Run make add-project, then make scan and make graph.'));
+  if (!s.project) {
+    main.replaceChildren(h('p', { class: 'empty' }, 'This factory has no project yet. Run make init, then make scan and make graph.'));
     return;
   }
   main.replaceChildren(tab === 'floor' ? floorView(s) : tab === 'attention' ? attentionView(s) : usageView(s));
@@ -343,9 +339,8 @@ function render(): void {
 }
 
 async function load(): Promise<void> {
-  const q = select.value || new URLSearchParams(location.search).get('project') || '';
   try {
-    const res = await fetch(`/api/state${q ? `?project=${encodeURIComponent(q)}` : ''}`);
+    const res = await fetch('/api/state');
     if (!res.ok) throw new Error(`${res.status}`);
     state = (await res.json()) as State;
     render();
@@ -360,12 +355,6 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
     render();
   });
 }
-select.addEventListener('change', () => {
-  selectedStage = null;
-  openTicket = null;
-  drawer.hidden = true;
-  void load();
-});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && openTicket) {
     openTicket = null;

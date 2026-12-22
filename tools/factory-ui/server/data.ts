@@ -6,14 +6,14 @@
 //   .factory/agents.jsonl      subagent start/stop (agent-log hook): agent utilisation
 //   .factory/budget/<ID>.json  fix rounds, tokens, circuit breaker per ticket
 //   .factory/evidence/<ID>/    security.md, compliance.md
-//   <workspace>/<p>/.worktrees ticket worktrees (repos, branch)
-//   projects/<p>/project.yaml  projects, repos, keys
+//   workspace/.worktrees       ticket worktrees (repos, branch)
+//   project.yaml               the project: board, repos, keys
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
 import { readEvents, type FactoryEvent, type Step } from '../../../scripts/factory/events.ts';
-import { listProjects, ticketKey, type Project } from '../../../scripts/factory/projects.ts';
+import { hasProject, readProject, ticketKey, type Project } from '../../../scripts/factory/project.ts';
 import { listWorktrees } from '../../../scripts/factory/workspace.ts';
 
 export type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
@@ -66,8 +66,7 @@ export interface UsageView {
 
 export interface State {
   generatedAt: string;
-  projects: { name: string; tracker: string; repos: { name: string; url: string; role: string }[] }[];
-  project: string | null;
+  project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: (Stage & { count: number; active: boolean; failed: boolean })[];
   tickets: TicketView[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
@@ -112,7 +111,6 @@ interface AgentLine {
   event: string;
   agent_type: string | null;
   agent_id: string | null;
-  project?: string | null;
   ticket: string | null;
 }
 
@@ -135,22 +133,21 @@ function stateOf(step: Step | null, blocked: boolean, stale: boolean): TicketVie
   return stale || !step ? 'idle' : 'working';
 }
 
-export function collect(hub: string, wanted: string | null, now = new Date()): State {
-  const projects = listProjects(hub);
-  const p: Project | undefined = projects.find((x) => x.name === wanted) ?? projects[0];
+export function collect(hub: string, now = new Date()): State {
+  const p: Project | undefined = hasProject(hub) ? readProject(hub) : undefined;
   const cfg = loadConfig(hub);
   const maxTokens = Number(getPath(cfg, 'budgets.max_tokens_per_ticket') ?? 2_000_000);
   const maxFixRounds = Number(getPath(cfg, 'budgets.max_fix_rounds') ?? 3);
   const factory = path.join(hub, '.factory');
-  const inProject = (ticket: string | null | undefined, project?: string | null): boolean =>
-    !!p && (project ? project === p.name : !!ticket && p.keys.includes(ticketKey(ticket) ?? ''));
+  // Only this board's tickets: the logs may hold others (e.g. a ticket typed by mistake).
+  const inProject = (ticket: string | null | undefined): boolean => !!p && !!ticket && (!p.keys.length || p.keys.includes(ticketKey(ticket) ?? ''));
 
   const events = readEvents(hub)
-    .filter((e) => inProject(e.ticket, e.project))
+    .filter((e) => inProject(e.ticket))
     .sort((a, b) => a.at.localeCompare(b.at));
   const metrics = jsonl<MetricsLine>(path.join(factory, 'metrics.jsonl')).filter((m) => inProject(m.ticket));
-  const agents = jsonl<AgentLine>(path.join(factory, 'agents.jsonl')).filter((a) => inProject(a.ticket, a.project));
-  const trees = p ? listWorktrees(hub, p.name) : [];
+  const agents = jsonl<AgentLine>(path.join(factory, 'agents.jsonl')).filter((a) => inProject(a.ticket));
+  const trees = p ? listWorktrees(hub) : [];
   const budgetDir = path.join(factory, 'budget');
   const budgetIds = existsSync(budgetDir) ? readdirSync(budgetDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
 
@@ -237,8 +234,14 @@ export function collect(hub: string, wanted: string | null, now = new Date()): S
 
   return {
     generatedAt: now.toISOString(),
-    projects: projects.map((x) => ({ name: x.name, tracker: x.tracker, repos: x.repos.map((r) => ({ name: r.name, url: r.url.replace(/\.git$/, ''), role: r.role })) })),
-    project: p?.name ?? null,
+    project: p
+      ? {
+          name: p.name,
+          tracker: p.tracker,
+          board: p.tracker === 'linear' ? `Linear ${p.board.team ?? ''}` : `Jira ${p.board.site ?? ''} ${p.board.project ?? ''}`,
+          repos: p.repos.map((r) => ({ name: r.name, url: r.url.replace(/\.git$/, ''), role: r.role })),
+        }
+      : null,
     stages,
     tickets,
     attention: {

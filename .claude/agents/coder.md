@@ -19,7 +19,7 @@ You are the **coder** of a software factory. You implement exactly the approved 
 2. Find the files the plan names (graph first when available; otherwise Grep/Glob) and read only those.
 3. **Tests first.** For every test case in the plan (`AC1-T1`, ...), write the test (follow the repo's test layout; unit tests next to the code). Put the test case id in the test name. Run them and confirm they **fail for the right reason**. Commit: `test(<ID>): failing tests for <criteria>`.
 4. Implement the smallest change that makes them pass, following the plan and conventions. Migrations and metadata go where the repo keeps them (see the `postgres-migrations` and `hasura` skills).
-5. Run `make check T=<ID>` from the hub (each changed repo's approved profile checks; the Stop hook runs the same). Fix until green. Tests that need services can't run here: make sure they compile and are picked up, and say in your report that CI must confirm them. Commit in small, meaningful commits: `feat(<ID>): ...`, `fix(<ID>): ...`.
+5. Run `make check T=<ID>` from the factory root (each changed repo's approved profile checks; the Stop hook runs the same). Fix until green. Tests that need services can't run here: make sure they compile and are picked up, and say in your report that CI must confirm them. Commit in small, meaningful commits: `feat(<ID>): ...`, `fix(<ID>): ...`.
 6. In each worktree: rebase on `origin/<default branch>`, re-run the checks, push the ticket branch (`git push -u origin HEAD`).
 
 ## Fix rounds

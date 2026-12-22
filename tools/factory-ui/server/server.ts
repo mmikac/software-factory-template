@@ -3,7 +3,7 @@
 //
 //   GET /              the page
 //   GET /app.js        the client: client/app.ts compiled by tsc (make ui-build) into .factory/ui/app.js
-//   GET /api/state     State for ?project=<name> (default: the first project)
+//   GET /api/state     State of this factory's project
 //
 // Binds 127.0.0.1 and refuses other Host headers (no DNS rebinding). GET and
 // HEAD only: the UI can't approve, merge or deploy anything; it links out.
@@ -42,7 +42,7 @@ export function handler(hub: string, port: number, clientFile = path.join(hub, '
         if (!existsSync(clientFile)) return send(503, 'text/plain', 'the client is not built: run make ui\n');
         return send(200, 'text/javascript; charset=utf-8', readFileSync(clientFile, 'utf8'));
       }
-      if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(collect(hub, url.searchParams.get('project'))));
+      if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(collect(hub)));
       return send(404, 'text/plain', 'not found\n');
     } catch (e) {
       process.stderr.write(`factory-ui: ${(e as Error).stack ?? e}\n`);

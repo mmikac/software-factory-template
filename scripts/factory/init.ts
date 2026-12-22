@@ -1,24 +1,52 @@
 #!/usr/bin/env node
-// make init: set up the factory hub on this laptop (spec section 4.1).
+// make init: set this factory up for its one project (spec section 4, docs/adr/0010).
 //
 //   make init                                  interactive
-//   make init ARGS="--defaults"                accept every default (non-interactive)
 //   make init ARGS="--answers answers.json"    non-interactive, from a JSON file (see Answers)
+//   ARGS="... --no-clone"                      skip cloning the repos
+//   make add-repo REPO=owner/name ROLE=api     link one more repo later
 //
-// It checks the tools the hub needs (Claude Code, gh, git), then writes the hub's
-// settings into factory.config.yaml. Projects (tracker MCP, board, every GitHub repo,
-// compliance) are linked afterwards with `make add-project` (spec section 4.2).
+// It asks once for everything the factory needs:
+//   1. checks the tools (git, Claude Code, gh and its login)
+//   2. the project: tracker (Linear or Jira) and board, every GitHub repo (any number),
+//      compliance standards, storage provider
+//   3. the factory's settings: scope, budgets, branch prefix, UI port
+// Then it checks each repo with your gh login (reachable, default branch, branch
+// protection, CI), writes project.yaml and .mcp.json at the factory's root, and
+// clones the repos into workspace/ (gitignored). Nothing is written into the repos.
+//
+// Your answers live in project.yaml (settings: overrides factory.config.yaml), so
+// `make factory-update` can merge template changes without touching them (docs/adr/0012).
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { parseDocument } from 'yaml';
+import { parseDocument, stringify } from 'yaml';
+import { GRAPH_SERVER } from './graph.ts';
+import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
+import { readProject, type RepoLink, type Tracker } from './project.ts';
 
-export interface Answers {
+export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
+export const COMPLIANCE = ['gdpr', 'soc2-iso27001', 'pci-dss', 'hipaa'] as const;
+export const STORAGE = ['aws', 'r2', 'spaces', 'hetzner', 'minio', 'other', 'none'] as const;
+export const PROJECT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+export const MCP_SERVERS: Record<Tracker, { name: string; url: string }> = {
+  linear: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+  // v2 is Atlassian's recommended endpoint; tools=all lists every tool by name up front
+  // (instead of on-demand discovery), so the agents' fixed tool lists keep working.
+  jira: { name: 'atlassian', url: 'https://mcp.atlassian.com/v2/mcp?tools=all' },
+};
+
+export interface RepoAnswer {
+  url: string;
+  role: string;
+}
+
+export interface Settings {
   codeOnlyInActiveSprint: boolean;
-  maxConcurrency: number;
   maxTokensPerTicket: number;
   maxTurnsPerStep: number;
   maxFixRounds: number;
@@ -26,9 +54,23 @@ export interface Answers {
   uiPort: number;
 }
 
-export const DEFAULTS: Answers = {
+export interface Answers {
+  name: string;
+  tracker: Tracker;
+  /** Linear team key, e.g. SHOP. */
+  linearTeam?: string;
+  /** Jira site, e.g. acme.atlassian.net, and project key, e.g. SHOP. */
+  jiraSite?: string;
+  jiraProject?: string;
+  repos: RepoAnswer[];
+  /** Beyond OWASP + secure coding, which always apply. */
+  compliance: string[];
+  storage: string;
+  settings: Settings;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
   codeOnlyInActiveSprint: true,
-  maxConcurrency: 2,
   maxTokensPerTicket: 2_000_000,
   maxTurnsPerStep: 60,
   maxFixRounds: 3,
@@ -36,20 +78,14 @@ export const DEFAULTS: Answers = {
   uiPort: 4310,
 };
 
-// ---- Pure transformations (tested in init.test.ts) ----------------------------
+export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
 
-/** Applies the answers to factory.config.yaml text, keeping its comments. */
-export function applyConfig(text: string, a: Answers): string {
-  const doc = parseDocument(text);
-  doc.setIn(['scope', 'code_only_in_active_sprint'], a.codeOnlyInActiveSprint);
-  doc.setIn(['dispatcher', 'max_concurrency'], a.maxConcurrency);
-  doc.setIn(['budgets', 'max_tokens_per_ticket'], a.maxTokensPerTicket);
-  doc.setIn(['budgets', 'max_turns_per_step'], a.maxTurnsPerStep);
-  doc.setIn(['budgets', 'max_fix_rounds'], a.maxFixRounds);
-  doc.setIn(['git', 'branch_prefix'], a.branchPrefix);
-  doc.setIn(['ui', 'port'], a.uiPort);
-  return doc.toString();
-}
+const realRun: Run = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return { status: r.error ? null : r.status, stdout: (r.stdout ?? '').trim() };
+};
+
+// ---- Pure parts (tested in init.test.ts) -----------------------------------------
 
 export interface ToolCheck {
   tool: string;
@@ -57,14 +93,7 @@ export interface ToolCheck {
   detail: string;
 }
 
-type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
-
-const realRun: Run = (cmd, args) => {
-  const r = spawnSync(cmd, args, { encoding: 'utf8' });
-  return { status: r.error ? null : r.status, stdout: (r.stdout ?? '').trim() };
-};
-
-/** The tools the hub needs on this laptop. Never prints tokens: only exit codes and versions. */
+/** The tools the factory needs on this laptop. Never prints tokens: only exit codes and versions. */
 export function checkTools(run: Run = realRun): ToolCheck[] {
   const version = (cmd: string, args: string[], how: string): ToolCheck => {
     const r = run(cmd, args);
@@ -82,14 +111,169 @@ export function checkTools(run: Run = realRun): ToolCheck[] {
   return checks;
 }
 
-// ---- Interactive layer ----------------------------------------------------------
+/** Accepts https://github.com/o/r(.git), git@github.com:o/r.git or o/r. */
+export function parseRepo(input: string): { owner: string; repo: string; url: string } | undefined {
+  const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(input ?? '').trim());
+  if (!m || m[1] === '.' || m[2] === '.') return undefined;
+  return { owner: m[1], repo: m[2], url: `https://github.com/${m[1]}/${m[2]}.git` };
+}
+
+function validateRepos(repos: RepoAnswer[], taken: string[] = []): string[] {
+  const errors: string[] = [];
+  const seen = new Set(taken);
+  for (const r of repos) {
+    const p = parseRepo(r.url);
+    if (!p) errors.push(`not a GitHub repo: ${r.url}`);
+    else if (seen.has(p.repo)) errors.push(`two repos are named ${p.repo}; the factory names repos by their GitHub name`);
+    else seen.add(p.repo);
+    if (!(ROLES as readonly string[]).includes(r.role)) errors.push(`role '${r.role}' for ${r.url}: one of ${ROLES.join(', ')}`);
+  }
+  return errors;
+}
+
+/** Returns the problems with the answers; empty when they are usable. */
+export function validate(a: Answers): string[] {
+  const errors: string[] = [];
+  if (!PROJECT_NAME.test(a.name)) errors.push(`project name '${a.name}': use lowercase letters, digits and dashes, starting with a letter`);
+  if (a.tracker !== 'linear' && a.tracker !== 'jira') errors.push(`tracker '${String(a.tracker)}': linear or jira`);
+  if (a.tracker === 'linear' && !/^[A-Z][A-Z0-9]*$/.test(a.linearTeam ?? '')) errors.push('Linear team key: letters and digits, e.g. SHOP');
+  if (a.tracker === 'jira') {
+    if (!/^[a-z0-9-]+\.atlassian\.net$/.test(a.jiraSite ?? '')) errors.push('Jira site: like acme.atlassian.net');
+    if (!/^[A-Z][A-Z0-9]*$/.test(a.jiraProject ?? '')) errors.push('Jira project key: letters and digits, e.g. SHOP');
+  }
+  if (!a.repos.length) errors.push('link at least one GitHub repo');
+  errors.push(...validateRepos(a.repos));
+  for (const c of a.compliance) if (!(COMPLIANCE as readonly string[]).includes(c)) errors.push(`compliance '${c}': one of ${COMPLIANCE.join(', ')}`);
+  if (!(STORAGE as readonly string[]).includes(a.storage)) errors.push(`storage '${a.storage}': one of ${STORAGE.join(', ')}`);
+  const s = a.settings;
+  for (const [k, v] of Object.entries({ maxTokensPerTicket: s.maxTokensPerTicket, maxTurnsPerStep: s.maxTurnsPerStep, maxFixRounds: s.maxFixRounds })) {
+    if (!Number.isInteger(v) || v < 1) errors.push(`${k}: a whole number above 0`);
+  }
+  if (!Number.isInteger(s.uiPort) || s.uiPort < 1024 || s.uiPort > 65535) errors.push('UI port: 1024 to 65535');
+  if (!/^[a-z0-9][a-z0-9._/-]*\/$/.test(s.branchPrefix)) errors.push(`branch prefix '${s.branchPrefix}': lowercase, ending in /, e.g. claude/`);
+  return errors;
+}
+
+export interface RepoCheck {
+  link: RepoLink;
+  reachable: boolean;
+  warnings: string[];
+}
+
+/** Checks one repo with the user's gh login. Never prints tokens: only API answers. */
+export function checkRepo(answer: RepoAnswer, run: Run = realRun): RepoCheck {
+  const p = parseRepo(answer.url);
+  if (!p) return { link: { name: answer.url, owner: '', repo: '', url: answer.url, role: answer.role }, reachable: false, warnings: [] };
+  const link: RepoLink = { name: p.repo, owner: p.owner, repo: p.repo, url: p.url, role: answer.role };
+  const repo = run('gh', ['api', `repos/${p.owner}/${p.repo}`, '--jq', '.default_branch']);
+  if (repo.status !== 0 || !repo.stdout) return { link, reachable: false, warnings: [] };
+  link.default_branch = repo.stdout;
+  const warnings: string[] = [];
+  const protection = run('gh', ['api', `repos/${p.owner}/${p.repo}/branches/${link.default_branch}/protection`, '--silent']);
+  if (protection.status !== 0) {
+    warnings.push(`no branch protection on ${link.default_branch} (or you can't see it): set it up, SETUP.md section 5`);
+  }
+  const ci = run('gh', ['api', `repos/${p.owner}/${p.repo}/actions/workflows`, '--jq', '.total_count']);
+  if (ci.status === 0 && Number(ci.stdout) === 0) {
+    warnings.push('no GitHub Actions workflows: nothing will run the tests that need services on its PRs');
+  }
+  return { link, reachable: true, warnings };
+}
+
+export function projectYaml(a: Answers, repos: RepoLink[]): string {
+  const board = a.tracker === 'linear' ? { team: a.linearTeam } : { site: a.jiraSite, project: a.jiraProject };
+  const key = a.tracker === 'linear' ? a.linearTeam : a.jiraProject;
+  const s = a.settings;
+  const doc = {
+    name: a.name,
+    tracker: a.tracker,
+    board,
+    keys: [key],
+    assignee: 'me',
+    repos,
+    compliance: a.compliance,
+    storage: { s3: { provider: a.storage } },
+    settings: {
+      scope: { code_only_in_active_sprint: s.codeOnlyInActiveSprint },
+      budgets: { max_tokens_per_ticket: s.maxTokensPerTicket, max_turns_per_step: s.maxTurnsPerStep, max_fix_rounds: s.maxFixRounds },
+      git: { branch_prefix: s.branchPrefix },
+      ui: { port: s.uiPort },
+    },
+  };
+  return (
+    `# This factory's project, written by \`make init\` (spec section 4). It belongs to this factory:\n` +
+    '# `make factory-update` never changes it. Edit it by hand if you like; keys are the ticket prefixes.\n' +
+    '# OWASP and secure coding always apply; compliance lists the extra standards.\n' +
+    '# settings: override the template defaults in factory.config.yaml (same keys).\n' +
+    "# Optional: settings.statuses maps the factory statuses to this board's names.\n" +
+    stringify(doc)
+  );
+}
+
+export function mcpJson(tracker: Tracker): string {
+  const s = MCP_SERVERS[tracker];
+  return JSON.stringify({ mcpServers: { [s.name]: { type: 'http', url: s.url }, graph: GRAPH_SERVER } }, null, 2) + '\n';
+}
+
+function cloneAll(factory: string, links: RepoLink[], run: Run): void {
+  const ws = workspaceRoot(factory);
+  mkdirSync(ws, { recursive: true });
+  for (const l of links) {
+    const target = path.join(ws, l.name);
+    if (existsSync(target)) continue;
+    const r = run('git', ['clone', '--quiet', l.url, target]);
+    if (r.status !== 0) throw new Error(`git clone ${l.url} failed; project.yaml is written, run make init-clone to retry`);
+  }
+}
+
+export interface Result {
+  workspace: string;
+  repos: RepoCheck[];
+}
+
+/** Checks, writes and clones. Throws with a readable message on any problem; writes nothing then. */
+export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boolean; checks?: RepoCheck[] } = {}): Result {
+  const run = opts.run ?? realRun;
+  if (existsSync(projectFile(factory))) {
+    throw new Error('this factory is already set up (project.yaml exists). Edit project.yaml, or link another repo with: make add-repo REPO=owner/name ROLE=api');
+  }
+  const errors = validate(a);
+  if (errors.length) throw new Error(errors.join('\n'));
+  const checks = opts.checks ?? a.repos.map((r) => checkRepo(r, run));
+  const unreachable = checks.filter((c) => !c.reachable).map((c) => c.link.url);
+  if (unreachable.length) throw new Error(`can't reach with your gh login: ${unreachable.join(', ')}`);
+
+  writeFileSync(projectFile(factory), projectYaml(a, checks.map((c) => c.link)));
+  writeFileSync(mcpFile(factory), mcpJson(a.tracker));
+  mkdirSync(profilesDir(factory), { recursive: true });
+  writeFileSync(path.join(profilesDir(factory), '.gitkeep'), '');
+  if (opts.clone !== false) cloneAll(factory, checks.map((c) => c.link), run);
+  return { workspace: workspaceRoot(factory), repos: checks };
+}
+
+/** Links one more repo: checks it, adds it to project.yaml (keeping comments) and clones it. */
+export function addRepo(factory: string, answer: RepoAnswer, opts: { run?: Run; clone?: boolean } = {}): RepoCheck {
+  const run = opts.run ?? realRun;
+  const p = readProject(factory);
+  const errors = validateRepos([answer], p.repos.map((r) => r.name));
+  if (errors.length) throw new Error(errors.join('\n'));
+  const check = checkRepo(answer, run);
+  if (!check.reachable) throw new Error(`can't reach ${answer.url} with your gh login (gh auth status; is the name right?)`);
+  const doc = parseDocument(readFileSync(projectFile(factory), 'utf8'));
+  doc.addIn(['repos'], doc.createNode(check.link));
+  writeFileSync(projectFile(factory), doc.toString());
+  if (opts.clone !== false) cloneAll(factory, [check.link], run);
+  return check;
+}
+
+// ---- Interactive layer --------------------------------------------------------------
 
 type Ask = (question: string, fallback: string) => Promise<string>;
 
-async function choose<T extends string>(ask: Ask, q: string, options: readonly T[], fallback: T): Promise<T> {
+async function choose(ask: Ask, q: string, options: readonly string[], fallback: string): Promise<string> {
   for (;;) {
     const v = (await ask(`${q} (${options.join(' / ')})`, fallback)).toLowerCase();
-    if ((options as readonly string[]).includes(v)) return v as T;
+    if (options.includes(v)) return v;
     console.log(`  please answer one of: ${options.join(', ')}`);
   }
 }
@@ -97,65 +281,141 @@ async function choose<T extends string>(ask: Ask, q: string, options: readonly T
 async function number(ask: Ask, q: string, fallback: number): Promise<number> {
   for (;;) {
     const v = Number((await ask(q, String(fallback))).replace(/[_,\s]/g, ''));
-    if (Number.isFinite(v) && v >= 0) return v;
-    console.log('  please enter a number');
+    if (Number.isInteger(v) && v > 0) return v;
+    console.log('  please enter a whole number above 0');
   }
 }
 
-async function yesNo(ask: Ask, q: string, fallback: boolean): Promise<boolean> {
-  return (await choose(ask, q, ['yes', 'no'] as const, fallback ? 'yes' : 'no')) === 'yes';
+export async function interview(ask: Ask, defaultName: string, run: Run = realRun): Promise<{ answers: Answers; checks: RepoCheck[] }> {
+  console.log('\nSet up this factory for one project. Press Enter to accept the [default].\n');
+  let name = '';
+  while (!PROJECT_NAME.test(name)) {
+    name = (await ask('Project name (lowercase, e.g. shop)', PROJECT_NAME.test(defaultName) ? defaultName : '')).toLowerCase();
+    if (!PROJECT_NAME.test(name)) console.log('  lowercase letters, digits and dashes, starting with a letter');
+  }
+  const tracker = (await choose(ask, 'Tracker', ['linear', 'jira'], 'linear')) as Tracker;
+  const a: Answers = { name, tracker, repos: [], compliance: [], storage: 'none', settings: { ...DEFAULT_SETTINGS } };
+  if (tracker === 'linear') {
+    a.linearTeam = (await ask('Linear team key (the prefix of issue ids, e.g. SHOP)', '')).toUpperCase();
+  } else {
+    a.jiraSite = (await ask('Jira site (e.g. acme.atlassian.net)', '')).toLowerCase();
+    a.jiraProject = (await ask('Jira project key (the prefix of issue ids, e.g. SHOP)', '')).toUpperCase();
+  }
+
+  console.log('\nGitHub repos: link as many as the project has, one per line. Empty line to finish.');
+  const checks: RepoCheck[] = [];
+  for (;;) {
+    const url = await ask(`Repo ${checks.length + 1} (URL or owner/name)`, '');
+    if (!url) {
+      if (checks.length) break;
+      console.log('  link at least one repo');
+      continue;
+    }
+    const errs = validateRepos([{ url, role: 'api' }], checks.map((c) => c.link.name));
+    if (errs.length) {
+      console.log(`  ${errs.join('; ')}`);
+      continue;
+    }
+    const role = await choose(ask, '  Role', ROLES, 'api');
+    const check = checkRepo({ url, role }, run);
+    if (!check.reachable) {
+      console.log(`  can't reach ${url} with your gh login (gh auth status; is the name right?)`);
+      continue;
+    }
+    console.log(`  ok: ${check.link.owner}/${check.link.repo}, default branch ${check.link.default_branch}`);
+    for (const w of check.warnings) console.log(`  warning: ${w}`);
+    checks.push(check);
+    a.repos.push({ url, role });
+  }
+
+  const comp = await ask(`Compliance beyond OWASP, comma-separated (${COMPLIANCE.join(', ')}); empty for none`, '');
+  a.compliance = comp.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  a.storage = await choose(ask, 'S3-compatible storage provider', STORAGE, 'none');
+
+  console.log('\nFactory settings.');
+  const s = a.settings;
+  s.codeOnlyInActiveSprint = (await choose(ask, 'Backlog tickets: refine only, write code only in the active sprint/cycle?', ['yes', 'no'], 'yes')) === 'yes';
+  s.maxTokensPerTicket = await number(ask, 'Token budget per ticket (input + output + cache writes)', s.maxTokensPerTicket);
+  s.maxTurnsPerStep = await number(ask, 'Max turns per step', s.maxTurnsPerStep);
+  s.maxFixRounds = await number(ask, 'Failed fix rounds before the circuit breaker stops a ticket', s.maxFixRounds);
+  s.branchPrefix = await ask('Branch prefix for ticket branches', s.branchPrefix);
+  s.uiPort = await number(ask, 'Port for the Factory UI', s.uiPort);
+  return { answers: a, checks };
 }
 
-export async function interview(ask: Ask): Promise<Answers> {
-  const a: Answers = { ...DEFAULTS };
-  console.log('\nFactory hub setup. Press Enter to accept the [default].\n');
-  a.codeOnlyInActiveSprint = await yesNo(ask, 'Backlog tickets: refine only, write code only for tickets in the active sprint/cycle?', true);
-  a.maxConcurrency = await number(ask, 'Tickets the dispatcher may run in parallel (Phase 2)', DEFAULTS.maxConcurrency);
-  a.maxTokensPerTicket = await number(ask, 'Token budget per ticket (input + output + cache writes)', DEFAULTS.maxTokensPerTicket);
-  a.maxTurnsPerStep = await number(ask, 'Max turns per step', DEFAULTS.maxTurnsPerStep);
-  a.maxFixRounds = await number(ask, 'Failed fix rounds before the circuit breaker stops a ticket', DEFAULTS.maxFixRounds);
-  a.branchPrefix = await ask('Branch prefix for ticket branches', DEFAULTS.branchPrefix);
-  a.uiPort = await number(ask, 'Port for the Factory UI', DEFAULTS.uiPort);
-  return a;
+function readAnswers(file: string): Answers {
+  const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<Answers>;
+  return { repos: [], compliance: [], storage: 'none', ...raw, settings: { ...DEFAULT_SETTINGS, ...raw.settings } } as Answers;
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
 }
 
 async function main(): Promise<void> {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const args = process.argv.slice(2);
+  const clone = !args.includes('--no-clone');
+
+  if (args[0] === 'add-repo') {
+    const url = flag(args, '--repo') ?? '';
+    const role = flag(args, '--role') ?? 'api';
+    const c = addRepo(factory, { url, role }, { clone });
+    console.log(`Linked ${c.link.owner}/${c.link.repo} (${role}), default branch ${c.link.default_branch}.`);
+    for (const w of c.warnings) console.log(`  warning: ${w}`);
+    console.log('Next: make scan R=' + c.link.name + ' (its profile), then make graph.');
+    return;
+  }
+  if (args[0] === 'clone') {
+    cloneAll(factory, readProject(factory).repos, realRun);
+    console.log(`Repos cloned into ${workspaceRoot(factory)}.`);
+    return;
+  }
 
   console.log('Checking tools:');
-  const checks = checkTools();
-  for (const c of checks) console.log(`  ${c.ok ? 'ok  ' : 'MISSING'} ${c.tool}: ${c.detail}`);
+  const tools = checkTools();
+  for (const t of tools) console.log(`  ${t.ok ? 'ok     ' : 'MISSING'} ${t.tool}: ${t.detail}`);
+  if (tools.some((t) => !t.ok)) throw new Error('fix the MISSING tools above, then run make init again (gh is needed to check the repos)');
+  if (existsSync(projectFile(factory))) {
+    throw new Error('this factory is already set up (project.yaml exists). Edit project.yaml, or link another repo with: make add-repo REPO=owner/name ROLE=api');
+  }
 
   let answers: Answers;
-  if (args.includes('--defaults')) {
-    answers = { ...DEFAULTS };
-  } else if (args.includes('--answers')) {
-    const file = args[args.indexOf('--answers') + 1];
-    answers = { ...DEFAULTS, ...(JSON.parse(readFileSync(file, 'utf8')) as Partial<Answers>) };
+  let checks: RepoCheck[] | undefined;
+  const file = flag(args, '--answers');
+  if (file) {
+    answers = readAnswers(file);
   } else {
     const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     // An async line iterator buffers lines, so piped answers (echo ... | make init) aren't lost.
     const lines = rl[Symbol.asyncIterator]();
     const ask: Ask = async (q, fallback) => {
-      process.stdout.write(`${q} [${fallback}]: `);
+      process.stdout.write(fallback ? `${q} [${fallback}]: ` : `${q}: `);
       const next = await lines.next();
       if (next.done) throw new Error('input ended before all questions were answered');
       if (!process.stdin.isTTY) process.stdout.write(`${next.value}\n`);
       return next.value.trim() || fallback;
     };
     try {
-      answers = await interview(ask);
+      ({ answers, checks } = await interview(ask, path.basename(factory).toLowerCase()));
     } finally {
       rl.close();
     }
   }
 
-  const config = path.join(root, 'factory.config.yaml');
-  writeFileSync(config, applyConfig(readFileSync(config, 'utf8'), answers));
-  console.log('\n  factory.config.yaml updated');
-  if (checks.some((c) => !c.ok)) console.log('  Fix the MISSING tools above, then run make init again.');
-  console.log('\nNext: make add-project (link a board and its GitHub repos; run it once per project).');
+  const res = init(factory, answers, { clone, checks });
+  const tracker = answers.tracker === 'linear' ? 'Linear' : 'Jira';
+  console.log(`\nFactory set up for ${answers.name}.`);
+  console.log('  project.yaml and .mcp.json written (commit them: they are this factory\'s setup)');
+  console.log(`  repos in ${res.workspace}${clone ? '' : ' (not cloned: --no-clone; run make init-clone)'}`);
+  for (const c of res.repos) for (const w of c.warnings) console.log(`  warning: ${c.link.name}: ${w}`);
+  console.log('\nNext:');
+  console.log(`  1. make claude, then in Claude Code: /mcp and sign in to ${tracker}`);
+  console.log('  2. on the board: the claude labels and the factory statuses (SETUP.md section 3)');
+  console.log('  3. make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)');
+  console.log('  4. make graph    (the code graph across the repos)');
+  console.log('  5. make doctor   (checks that everything is in place), then make ui');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

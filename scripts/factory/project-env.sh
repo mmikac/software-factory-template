@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
-# Shared by claude.sh and pick.sh. Source, don't execute.
+# Shared by claude.sh, pick.sh and scan.sh. Source, don't execute.
 #
-#   factory_project <project-or-empty> <ticket-or-empty>
+#   factory_env <ticket-or-empty> [--require-project]
 #
-# Resolves the project (P given; else the ticket's key; else the only linked
-# project) and sets:
-#   FACTORY_PROJECT       exported; the hooks and /pick read it ("" = the hub itself)
-#   FACTORY_TICKET        exported; the ticket given, if any (agent log)
-#   CLAUDE_PROJECT_ARGS   only this project's MCP servers, and its workspace
-# so a session sees one project's board, repos and graph, never another's.
+# One factory serves one project (docs/adr/0010). Sets:
+#   FACTORY_TICKET        exported; the ticket given, if any (agent log, Factory UI)
+#   FACTORY_GRAPH         exported; the code graph the graph MCP server reads (make graph)
+#   CLAUDE_PROJECT_ARGS   the factory's MCP servers (.mcp.json, written by make init), and only those
+# With --require-project it stops when the factory has no project yet (make init).
 
-factory_project() {
-  local p ws
-  p="$(node scripts/factory/projects.ts resolve ${1:+--project "$1"} ${2:+--ticket "$2"} --allow-none)" || exit 2
-  export FACTORY_PROJECT="$p"
-  export FACTORY_TICKET="${2:-}"   # for the agent log (Factory UI)
+factory_env() {
+  export FACTORY_TICKET="${1:-}"
   CLAUDE_PROJECT_ARGS=()
-  if [[ -n "$p" ]]; then
-    ws="$(node scripts/factory/projects.ts workspace "$p")"
-    mkdir -p "$ws"
-    export FACTORY_GRAPH="$ws/.graph/graph.json"   # read by the project's graph MCP server (make graph)
-    CLAUDE_PROJECT_ARGS=(--mcp-config "projects/$p/.mcp.json" --strict-mcp-config --add-dir "$ws")
+  if [[ ! -f project.yaml ]]; then
+    if [[ "${2:-}" == "--require-project" ]]; then
+      echo "this factory has no project yet. Run: make init" >&2
+      exit 2
+    fi
+    return 0
+  fi
+  if [[ -n "$FACTORY_TICKET" ]]; then
+    node scripts/factory/project.ts check-ticket "$FACTORY_TICKET" || exit 2
+  fi
+  local ws="${FACTORY_WORKSPACE:-$PWD/workspace}"
+  mkdir -p "$ws"
+  export FACTORY_GRAPH="$ws/.graph/graph.json"
+  if [[ -f .mcp.json ]]; then
+    CLAUDE_PROJECT_ARGS=(--mcp-config .mcp.json --strict-mcp-config)
   fi
 }

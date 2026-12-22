@@ -1,5 +1,5 @@
 // Repo profiles (spec section 6): what the scout learns about one linked repo,
-// stored as projects/<project>/profiles/<repo>.yaml and approved by a human.
+// stored as profiles/<repo>.yaml in the factory and approved by a human.
 //
 // The profile's `check` commands are that repo's local quality gate: the Stop
 // hook and `make check T=<ID>` run them in the ticket's worktree. So a profile is
@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { projectDir } from './paths.ts';
+import { profilesDir } from './paths.ts';
 
 export interface Profile {
   repo: string;
@@ -36,8 +36,8 @@ export interface Profile {
 
 const LISTS = ['setup', 'check', 'ci_only', 'services', 'conventions', 'sensitive_paths', 'skills', 'links'] as const;
 
-export function profilePath(hub: string, project: string, repo: string): string {
-  return path.join(projectDir(hub, project), 'profiles', `${repo}.yaml`);
+export function profilePath(factory: string, repo: string): string {
+  return path.join(profilesDir(factory), `${repo}.yaml`);
 }
 
 /** Returns the problems with a parsed profile; empty when it is usable. */
@@ -55,9 +55,9 @@ export function validateProfile(data: unknown, repo: string): string[] {
   return errors;
 }
 
-export function readProfile(hub: string, project: string, repo: string): { profile?: Profile; errors: string[] } {
-  const file = profilePath(hub, project, repo);
-  if (!existsSync(file)) return { errors: [`no profile for ${repo} (make scan P=${project})`] };
+export function readProfile(factory: string, repo: string): { profile?: Profile; errors: string[] } {
+  const file = profilePath(factory, repo);
+  if (!existsSync(file)) return { errors: [`no profile for ${repo} (make scan)`] };
   const data = parse(readFileSync(file, 'utf8')) as unknown;
   const errors = validateProfile(data, repo);
   if (errors.length) return { errors: errors.map((e) => `${path.basename(file)}: ${e}`) };

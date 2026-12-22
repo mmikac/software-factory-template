@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Stop hook: Claude may only finish when the checks pass: `make check` for the hub,
-# or the profile checks of each changed ticket worktree in a project session.
+# Stop hook: Claude may only finish when the checks pass:
+# - in a factory with a project: the approved profile checks of each ticket worktree
+#   with changes, plus `make check` if the factory's own files changed;
+# - in the template (no project.yaml): `make check`.
 #
 # - Exit 0: allow the stop.
 # - Exit 2: block the stop; stderr goes back to Claude, which must fix it.
@@ -23,7 +25,8 @@ state_dir="$root/.factory/stop-hook"
 mkdir -p "$state_dir"
 counter="$state_dir/${session:-unknown}.count"
 
-max_rounds="$(sed -n 's/^[[:space:]]*max_fix_rounds:[[:space:]]*\([0-9][0-9]*\).*/\1/p' factory.config.yaml 2>/dev/null | head -1)"
+hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+max_rounds="$(node "$hook_dir/../../scripts/factory/config.ts" get budgets.max_fix_rounds 2>/dev/null)"
 max_rounds="${max_rounds:-3}"
 
 if [[ "$active" == "true" ]]; then
@@ -40,16 +43,18 @@ if (( rounds > max_rounds )); then
 fi
 
 log="$state_dir/${session:-unknown}.log"
-# A project session checks the ticket worktrees it changed (each repo's approved
-# profile `check`); a hub session checks the hub itself.
-if [[ -n "${FACTORY_PROJECT:-}" ]]; then
-  what="the repo checks"
-  check_cmd=(node scripts/factory/workspace.ts check "$FACTORY_PROJECT")
-else
-  what="make check"
-  check_cmd=(make check)
-fi
-if "${check_cmd[@]}" >"$log" 2>&1; then
+# The factory's own files changed (anything tracked or new outside workspace/ and .factory/)?
+factory_changed() { [[ -n "$(git status --porcelain --untracked-files=normal -- . ':!workspace' ':!.factory' 2>/dev/null)" ]]; }
+run_checks() {
+  if [[ -f project.yaml ]]; then
+    node scripts/factory/workspace.ts check || return 1
+    if factory_changed; then make check || return 1; fi
+  else
+    make check
+  fi
+}
+if [[ -f project.yaml ]]; then what="the repo checks"; else what="make check"; fi
+if run_checks >"$log" 2>&1; then
   rm -f "$counter" "$log"
   exit 0
 fi

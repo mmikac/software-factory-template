@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Smoke test: is everything the factory needs in place? (make doctor [P=<project>])
+// Smoke test: is everything the factory needs in place? (make doctor)
 //
-// Checks the laptop (Node, git, gh and its login, claude, graphify), the hub
-// (factory.config.yaml), and each project (or the one given): project.yaml,
+// Checks the laptop (Node, git, gh and its login, claude, graphify), the factory
+// (factory.config.yaml) and its project: project.yaml,
 // .mcp.json (tracker + graph), every repo reachable on GitHub and cloned, its
 // profile approved, the code graph built. Prints ok / warn / FAIL with the fix
 // for each; exits 1 if anything FAILs. It can't see your tracker sign-in: that
@@ -13,9 +13,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { graphAgeHours, graphFile } from './graph.ts';
-import { projectDir, projectWorkspace } from './paths.ts';
+import { mcpFile, workspaceRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
-import { listProjects, readProject } from './projects.ts';
+import { NOT_SET_UP, hasProject, readProject } from './project.ts';
 import type { Exec } from './workspace.ts';
 
 const realExec: Exec = (cmd, args, cwd) => {
@@ -50,48 +50,47 @@ export function laptopChecks(hub: string, exec: Exec = realExec, nodeVersion = p
   return out;
 }
 
-export function projectChecks(hub: string, name: string, exec: Exec = realExec): Check[] {
+export function projectChecks(hub: string, exec: Exec = realExec): Check[] {
   const out: Check[] = [];
   let p;
   try {
-    p = readProject(hub, name);
+    p = readProject(hub);
   } catch (e) {
-    return [{ level: 'fail', what: `${name}: project.yaml unreadable: ${(e as Error).message}`, fix: `make add-project` }];
+    return [{ level: 'fail', what: `project.yaml unreadable: ${(e as Error).message}`, fix: 'make init, or fix project.yaml' }];
   }
-  out.push({ level: 'ok', what: `${name}: ${p.tracker}, keys ${p.keys.join(', ')}, ${p.repos.length} repos` });
-  const mcpFile = path.join(projectDir(hub, name), '.mcp.json');
-  const servers = existsSync(mcpFile) ? Object.keys((JSON.parse(readFileSync(mcpFile, 'utf8')) as { mcpServers?: object }).mcpServers ?? {}) : [];
+  out.push({ level: 'ok', what: `${p.name}: ${p.tracker}, keys ${p.keys.join(', ')}, ${p.repos.length} repos` });
+  const file = mcpFile(hub);
+  const servers = existsSync(file) ? Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: object }).mcpServers ?? {}) : [];
   const tracker = TRACKER_SERVER[p.tracker];
-  out.push(servers.includes(tracker) ? { level: 'ok', what: `${name}: ${tracker} MCP server configured (sign in with /mcp in make claude P=${name})` } : { level: 'fail', what: `${name}: no ${tracker} MCP server in .mcp.json`, fix: `make add-project again, or make connect` });
-  out.push(servers.includes('graph') ? { level: 'ok', what: `${name}: graph MCP server configured` } : { level: 'warn', what: `${name}: no graph MCP server`, fix: `make graph P=${name}` });
-  if (!p.repos.length) out.push({ level: 'fail', what: `${name}: no repos linked`, fix: 'make add-project' });
-  const ws = projectWorkspace(hub, name);
+  out.push(servers.includes(tracker) ? { level: 'ok', what: `${tracker} MCP server configured (sign in with /mcp in make claude)` } : { level: 'fail', what: `no ${tracker} MCP server in .mcp.json`, fix: `add it back: ${tracker === 'linear' ? 'https://mcp.linear.app/mcp' : 'https://mcp.atlassian.com/v2/mcp?tools=all'}` });
+  out.push(servers.includes('graph') ? { level: 'ok', what: 'graph MCP server configured' } : { level: 'warn', what: 'no graph MCP server', fix: 'make graph' });
+  if (!p.repos.length) out.push({ level: 'fail', what: 'no repos linked', fix: 'make add-repo REPO=owner/name ROLE=api' });
+  const ws = workspaceRoot(hub);
   for (const r of p.repos) {
-    const id = `${name}/${r.name}`;
+    const id = r.name;
     const gh = exec('gh', ['api', `repos/${r.owner}/${r.repo}`, '--jq', '.default_branch'], hub);
     out.push(gh.status === 0 ? { level: 'ok', what: `${id}: ${r.owner}/${r.repo} reachable (default branch ${gh.out})` } : { level: 'fail', what: `${id}: ${r.owner}/${r.repo} not reachable with your gh login`, fix: 'check access to the repo, or gh auth refresh' });
-    out.push(existsSync(path.join(ws, r.name, '.git')) ? { level: 'ok', what: `${id}: cloned` } : { level: 'fail', what: `${id}: not cloned in ${ws}`, fix: `git clone ${r.url} ${path.join(ws, r.name)}` });
-    const { profile, errors } = readProfile(hub, name, r.name);
-    if (!profile) out.push({ level: 'warn', what: `${id}: ${errors.join('; ')}`, fix: `make scan P=${name} R=${r.name}, then review and merge the profiles PR` });
+    out.push(existsSync(path.join(ws, r.name, '.git')) ? { level: 'ok', what: `${id}: cloned` } : { level: 'fail', what: `${id}: not cloned in ${ws}`, fix: 'make init-clone' });
+    const { profile, errors } = readProfile(hub, r.name);
+    if (!profile) out.push({ level: 'warn', what: `${id}: ${errors.join('; ')}`, fix: `make scan R=${r.name}, then review and merge the profiles PR` });
     else if (!profile.approved) out.push({ level: 'warn', what: `${id}: profile not approved: tickets can be refined but not coded`, fix: 'review the commands in the profile and set approved: true' });
     else out.push({ level: 'ok', what: `${id}: profile approved (check: ${profile.check.join('; ')})` });
   }
-  const age = graphAgeHours(hub, name);
-  out.push(age === Infinity ? { level: 'warn', what: `${name}: code graph not built (${graphFile(hub, name)})`, fix: `make graph P=${name}` } : { level: age > 24 ? 'warn' : 'ok', what: `${name}: code graph ${age.toFixed(1)} h old`, ...(age > 24 && { fix: `make graph P=${name} (or let /pick refresh it)` }) });
+  const age = graphAgeHours(hub);
+  out.push(age === Infinity ? { level: 'warn', what: `code graph not built (${graphFile(hub)})`, fix: 'make graph' } : { level: age > 24 ? 'warn' : 'ok', what: `code graph ${age.toFixed(1)} h old`, ...(age > 24 && { fix: 'make graph (or let /pick refresh it)' }) });
   return out;
 }
 
-export function doctor(hub: string, only?: string, exec: Exec = realExec): { checks: Check[]; ok: boolean } {
+export function doctor(hub: string, exec: Exec = realExec): { checks: Check[]; ok: boolean } {
   const checks = laptopChecks(hub, exec);
-  const names = only ? [only] : listProjects(hub).map((p) => p.name);
-  if (!names.length) checks.push({ level: 'warn', what: 'no project linked yet', fix: 'make add-project' });
-  for (const n of names) checks.push(...projectChecks(hub, n, exec));
+  if (!hasProject(hub)) checks.push({ level: 'fail', what: NOT_SET_UP, fix: 'make init' });
+  else checks.push(...projectChecks(hub, exec));
   return { checks, ok: !checks.some((c) => c.level === 'fail') };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const { checks, ok } = doctor(hub, process.argv[2] || undefined);
+  const { checks, ok } = doctor(hub);
   const mark: Record<Level, string> = { ok: '  ok  ', warn: ' warn ', fail: ' FAIL ' };
   for (const c of checks) console.log(`${mark[c.level]} ${c.what}${c.fix ? `\n         -> ${c.fix}` : ''}`);
   const n = (l: Level) => checks.filter((c) => c.level === l).length;

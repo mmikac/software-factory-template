@@ -1,41 +1,38 @@
-// Where the hub keeps projects and their code (spec sections 3 and 5.1).
-// Dependency-free: the guard hook imports it too.
+// Where the factory keeps its project and the project's code (spec section 3).
+// One factory serves one project (docs/adr/0010). Dependency-free: the guard hook imports it too.
 //
-//   <hub>/projects/<project>/            project.yaml, .mcp.json, profiles/   (committed)
-//   <hub>.workspace/<project>/<repo>/    clones of the project's repos       (outside the hub)
+//   <factory>/project.yaml                   the project: tracker, board, repos, compliance   (committed)
+//   <factory>/.mcp.json                      its MCP servers: tracker, graph, extra tools     (committed)
+//   <factory>/profiles/<repo>.yaml           approved repo profiles                           (committed)
+//   <factory>/workspace/<repo>/              clones of the project's repos                    (gitignored)
+//   <factory>/workspace/.worktrees/<ID>/<repo>/  a ticket's worktrees                          (gitignored)
 //
-// The workspace sits next to the hub, not inside it, so project code never
-// falls into the hub's lint, typecheck or test scope. FACTORY_WORKSPACE moves it.
+// FACTORY_WORKSPACE moves the workspace (tests use it).
 
 import path from 'node:path';
 
-export const PROJECT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-
-export function projectsDir(hub: string): string {
-  return path.join(hub, 'projects');
+export function projectFile(factory: string): string {
+  return path.join(factory, 'project.yaml');
 }
 
-export function projectDir(hub: string, project: string): string {
-  return path.join(projectsDir(hub), project);
+export function mcpFile(factory: string): string {
+  return path.join(factory, '.mcp.json');
 }
 
-export function workspaceRoot(hub: string, env: NodeJS.ProcessEnv = process.env): string {
-  return path.resolve(env.FACTORY_WORKSPACE || `${path.resolve(hub)}.workspace`);
+export function profilesDir(factory: string): string {
+  return path.join(factory, 'profiles');
 }
 
-export function projectWorkspace(hub: string, project: string, env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(workspaceRoot(hub, env), project);
+export function workspaceRoot(factory: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.resolve(env.FACTORY_WORKSPACE || path.join(factory, 'workspace'));
 }
 
-/**
- * The project a path belongs to, if it is inside <hub>/projects/<p> or the
- * workspace's <p>; undefined for any other path.
- */
-export function projectOfPath(p: string, hub: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const abs = path.resolve(p);
-  for (const base of [projectsDir(hub), workspaceRoot(hub, env)]) {
-    const rel = path.relative(base, abs);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep)[0];
-  }
-  return undefined;
+export function worktreesRoot(factory: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(workspaceRoot(factory, env), '.worktrees');
+}
+
+/** True if p is inside dir (not dir itself). */
+export function isInside(p: string, dir: string): boolean {
+  const rel = path.relative(path.resolve(dir), path.resolve(p));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
 }

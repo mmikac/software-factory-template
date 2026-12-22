@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Security checks on a ticket's changes, per repo (spec section 12).
 //
-//   node scripts/factory/security.ts <project> <ticket>      (make security T=<ID> [P=])
+//   node scripts/factory/security.ts <ticket>      (make security T=<ID>)
 //
 // For every ticket worktree with work, compared with origin/<default>:
 //   secrets       the diff's added lines and new untracked files, against built-in
@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from './config.ts';
-import { readProject } from './projects.ts';
+import { readProject } from './project.ts';
 import { hasWork, listWorktrees, type Exec } from './workspace.ts';
 
 const realExec: Exec = (cmd, args, cwd) => {
@@ -40,7 +40,6 @@ export interface RepoReport {
   findings: Finding[];
 }
 export interface SecurityReport {
-  project: string;
   ticket: string;
   at: string;
   blocked: boolean;
@@ -273,8 +272,8 @@ function licenseCheck(dir: string, base: string, files: string[], policy: Licens
   return { ran: `license check (${checked} new dependencies)`, findings };
 }
 
-export function securityCheck(hub: string, projectName: string, ticket: string, exec: Exec = realExec): SecurityReport {
-  const p = readProject(hub, projectName);
+export function securityCheck(hub: string, ticket: string, exec: Exec = realExec): SecurityReport {
+  const p = readProject(hub);
   const cfg = loadConfig(hub);
   const policy: LicensePolicy = {
     allow: (getPath(cfg, 'security.licenses.allow') as string[] | undefined) ?? DEFAULT_POLICY.allow,
@@ -282,7 +281,7 @@ export function securityCheck(hub: string, projectName: string, ticket: string, 
   };
   const T = ticket.toUpperCase();
   const repos: RepoReport[] = [];
-  for (const w of listWorktrees(hub, projectName).filter((x) => x.ticket === T)) {
+  for (const w of listWorktrees(hub).filter((x) => x.ticket === T)) {
     const base = p.repos.find((r) => r.name === w.repo)?.default_branch ?? 'main';
     if (!hasWork(w.dir, base, exec)) continue;
     const files = changedFiles(w.dir, base);
@@ -312,7 +311,7 @@ export function securityCheck(hub: string, projectName: string, ticket: string, 
     } else rep.ran.push('dependency audit and license check: no manifest or lockfile changed');
     repos.push(rep);
   }
-  return { project: projectName, ticket: T, at: new Date().toISOString(), blocked: repos.some((r) => r.findings.some((f) => f.severity === 'block')), repos };
+  return { ticket: T, at: new Date().toISOString(), blocked: repos.some((r) => r.findings.some((f) => f.severity === 'block')), repos };
 }
 
 /** The markdown /pick puts in the PR's Compliance section. */
@@ -329,13 +328,13 @@ export function toMarkdown(r: SecurityReport): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const [project, ticket] = process.argv.slice(2);
-  if (!project || !ticket) {
-    process.stderr.write('usage: security.ts <project> <ticket>\n');
+  const [ticket] = process.argv.slice(2);
+  if (!ticket) {
+    process.stderr.write('usage: security.ts <ticket>\n');
     process.exit(2);
   }
   try {
-    const r = securityCheck(hub, project, ticket);
+    const r = securityCheck(hub, ticket);
     const dir = path.join(hub, '.factory', 'evidence', r.ticket);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, 'security.json'), JSON.stringify(r, null, 2) + '\n');

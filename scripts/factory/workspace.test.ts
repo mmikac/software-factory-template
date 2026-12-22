@@ -33,7 +33,7 @@ function origin(name: string): string {
 }
 
 function profile(repo: string, approved: boolean, check: string[] = ['make test'], setup: string[] = []): void {
-  const file = path.join(hub, 'projects/shop/profiles', `${repo}.yaml`);
+  const file = path.join(hub, 'profiles', `${repo}.yaml`);
   writeFileSync(file, `repo: ${repo}\napproved: ${approved}\nsetup: ${JSON.stringify(setup)}\ncheck: ${JSON.stringify(check)}\nci_only: ["integration tests"]\n`);
 }
 
@@ -42,12 +42,12 @@ before(() => {
   prevWs = process.env.FACTORY_WORKSPACE;
   process.env.FACTORY_WORKSPACE = path.join(hub, '..', `${path.basename(hub)}-ws`);
   writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\n');
-  mkdirSync(path.join(hub, 'projects/shop/profiles'), { recursive: true });
+  mkdirSync(path.join(hub, 'profiles'), { recursive: true });
   const api = origin('api');
   const web = origin('web');
   writeFileSync(
-    path.join(hub, 'projects/shop/project.yaml'),
-    `tracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos:\n` +
+    path.join(hub, 'project.yaml'),
+    `name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos:\n` +
       `  - { name: api, owner: acme, repo: api, url: ${api}, role: api, default_branch: main }\n` +
       `  - { name: web, owner: acme, repo: web, url: ${web}, role: web, default_branch: main }\n`,
   );
@@ -66,7 +66,7 @@ test('createWorktrees makes one worktree per repo on the ticket branch, and runs
   profile('api', true, ['make test'], ['pnpm install']);
   profile('web', false);
   const ran: string[] = [];
-  const res = createWorktrees(hub, 'shop', 'shop-7', [], undefined, (cmd, cwd) => {
+  const res = createWorktrees(hub, 'shop-7', [], undefined, (cmd, cwd) => {
     ran.push(`${path.basename(cwd)}: ${cmd}`);
     return { status: 0, out: '' };
   });
@@ -82,31 +82,31 @@ test('createWorktrees makes one worktree per repo on the ticket branch, and runs
   const ticket = JSON.parse(readFileSync(path.join(res.dir, 'ticket.json'), 'utf8')) as { repos: string[] };
   assert.deepEqual(ticket.repos, ['api', 'web']);
   // Idempotent.
-  assert.deepEqual(createWorktrees(hub, 'shop', 'SHOP-7', [], undefined, () => ({ status: 0, out: '' })).existing, ['api', 'web']);
+  assert.deepEqual(createWorktrees(hub, 'SHOP-7', [], undefined, () => ({ status: 0, out: '' })).existing, ['api', 'web']);
 });
 
 test('createWorktrees can take only some repos, and refuses tickets from another board', () => {
-  const res = createWorktrees(hub, 'shop', 'SHOP-8', ['web'], undefined, () => ({ status: 0, out: '' }));
+  const res = createWorktrees(hub, 'SHOP-8', ['web'], undefined, () => ({ status: 0, out: '' }));
   assert.deepEqual(res.created, ['web']);
-  assert.throws(() => createWorktrees(hub, 'shop', 'SHOP-9', ['mobile']), /not repos of shop: mobile/);
-  assert.throws(() => createWorktrees(hub, 'shop', 'CRM-1'), /not on shop's board/);
+  assert.throws(() => createWorktrees(hub, 'SHOP-9', ['mobile']), /not repos of this project: mobile/);
+  assert.throws(() => createWorktrees(hub, 'CRM-1'), /not on this project's board/);
 });
 
 test('runChecks runs approved profile checks only where there is work, and fails on unapproved profiles', () => {
-  const api = listWorktrees(hub, 'shop').find((w) => w.ticket === 'SHOP-7' && w.repo === 'api')?.dir ?? '';
-  const web = listWorktrees(hub, 'shop').find((w) => w.ticket === 'SHOP-7' && w.repo === 'web')?.dir ?? '';
+  const api = listWorktrees(hub).find((w) => w.ticket === 'SHOP-7' && w.repo === 'api')?.dir ?? '';
+  const web = listWorktrees(hub).find((w) => w.ticket === 'SHOP-7' && w.repo === 'web')?.dir ?? '';
   assert.equal(hasWork(api, 'main'), false);
-  assert.match(runChecks(hub, 'shop', 'SHOP-7').report.join(), /nothing to check/);
+  assert.match(runChecks(hub, 'SHOP-7').report.join(), /nothing to check/);
 
   writeFileSync(path.join(api, 'a.ts'), 'export const a = 1;\n');
   assert.equal(hasWork(api, 'main'), true, 'uncommitted change');
   const calls: string[] = [];
-  const pass = runChecks(hub, 'shop', 'SHOP-7', undefined, (cmd) => (calls.push(cmd), { status: 0, out: '' }));
+  const pass = runChecks(hub, 'SHOP-7', undefined, (cmd) => (calls.push(cmd), { status: 0, out: '' }));
   assert.equal(pass.ok, true);
   assert.deepEqual(calls, ['make test']);
   assert.match(pass.report.join('\n'), /CI must confirm: integration tests/);
 
-  const fail = runChecks(hub, 'shop', 'SHOP-7', undefined, () => ({ status: 1, out: 'boom' }));
+  const fail = runChecks(hub, 'SHOP-7', undefined, () => ({ status: 1, out: 'boom' }));
   assert.equal(fail.ok, false);
   assert.match(fail.report.join('\n'), /FAIL SHOP-7\/api: make test\nboom/);
 
@@ -115,16 +115,16 @@ test('runChecks runs approved profile checks only where there is work, and fails
   assert.equal(hasWork(api, 'main'), true, 'commit ahead of origin/main');
 
   writeFileSync(path.join(web, 'b.ts'), 'export const b = 1;\n');
-  const unapproved = runChecks(hub, 'shop', 'SHOP-7', undefined, () => ({ status: 0, out: '' }));
+  const unapproved = runChecks(hub, 'SHOP-7', undefined, () => ({ status: 0, out: '' }));
   assert.equal(unapproved.ok, false);
   assert.match(unapproved.report.join(), /SHOP-7\/web: profile not approved/);
 });
 
 test('removeWorktrees refuses uncommitted work unless forced, and keeps branches', () => {
-  assert.throws(() => removeWorktrees(hub, 'shop', 'SHOP-7'), /uncommitted changes/);
-  assert.deepEqual(removeWorktrees(hub, 'shop', 'SHOP-7', true), ['api', 'web']);
-  assert.equal(listWorktrees(hub, 'shop').filter((w) => w.ticket === 'SHOP-7').length, 0);
-  const clone = path.join(process.env.FACTORY_WORKSPACE ?? '', 'shop', 'api');
+  assert.throws(() => removeWorktrees(hub, 'SHOP-7'), /uncommitted changes/);
+  assert.deepEqual(removeWorktrees(hub, 'SHOP-7', true), ['api', 'web']);
+  assert.equal(listWorktrees(hub).filter((w) => w.ticket === 'SHOP-7').length, 0);
+  const clone = path.join(process.env.FACTORY_WORKSPACE ?? '', 'api');
   assert.match(sh(clone, 'branch', '--list', 'claude/shop-7'), /claude\/shop-7/);
 });
 

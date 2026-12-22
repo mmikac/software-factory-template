@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// The project's code graph (spec section 15): one graph over all of a project's repos.
+// The project's code graph (spec section 15): one graph over all the project's repos.
 //
-//   node scripts/factory/graph.ts build <project>          (make graph [P=<project>])
-//   node scripts/factory/graph.ts ensure <project> [hours]  rebuild if missing or older than [24] hours
+//   node scripts/factory/graph.ts build          (make graph)
+//   node scripts/factory/graph.ts ensure [hours]  rebuild if missing or older than [24] hours
 //
 // Uses graphify (pipx install "graphifyy[mcp]"): `graphify update <clone> --no-cluster`
 // indexes each clone with tree-sitter (offline, no LLM), then `graphify merge-graphs`
-// joins them into <workspace>/<project>/.graph/graph.json with every node tagged by
-// its repo. Agents query it through the project's `graph` MCP server (graphify-mcp).
+// joins them into workspace/.graph/graph.json with every node tagged by its repo.
+// Agents query it through the `graph` MCP server in .mcp.json (graphify-mcp).
 // graphify writes graphify-out/ inside each clone; it is kept out of git through
 // the clone's .git/info/exclude, so nothing shows up in the repos.
 
@@ -15,8 +15,8 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { projectDir, projectWorkspace } from './paths.ts';
-import { readProject } from './projects.ts';
+import { mcpFile, workspaceRoot } from './paths.ts';
+import { readProject } from './project.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
@@ -27,13 +27,13 @@ const realExec: Exec = (cmd, args, cwd) => {
 
 export const GRAPH_SERVER = { type: 'stdio', command: 'graphify-mcp', args: ['${FACTORY_GRAPH}'] };
 
-export function graphFile(hub: string, project: string): string {
-  return path.join(projectWorkspace(hub, project), '.graph', 'graph.json');
+export function graphFile(hub: string): string {
+  return path.join(workspaceRoot(hub), '.graph', 'graph.json');
 }
 
-/** Adds the `graph` MCP server to the project's .mcp.json if it isn't there. Returns true if it changed. */
-export function ensureGraphServer(hub: string, project: string): boolean {
-  const file = path.join(projectDir(hub, project), '.mcp.json');
+/** Adds the `graph` MCP server to .mcp.json if it isn't there. Returns true if it changed. */
+export function ensureGraphServer(hub: string): boolean {
+  const file = mcpFile(hub);
   const mcp = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: Record<string, unknown> }) : {};
   mcp.mcpServers ??= {};
   if (mcp.mcpServers.graph) return false;
@@ -56,12 +56,12 @@ export interface GraphResult {
   summary: string;
 }
 
-export function buildGraph(hub: string, projectName: string, exec: Exec = realExec): GraphResult {
+export function buildGraph(hub: string, exec: Exec = realExec): GraphResult {
   if (exec('graphify', ['--help'], hub).status !== 0) {
     throw new Error('graphify is not installed. Install it: pipx install "graphifyy[mcp]" (SETUP.md)');
   }
-  const p = readProject(hub, projectName);
-  const ws = projectWorkspace(hub, projectName);
+  const p = readProject(hub);
+  const ws = workspaceRoot(hub);
   const graphs: string[] = [];
   const repos: string[] = [];
   const skipped: string[] = [];
@@ -82,7 +82,7 @@ export function buildGraph(hub: string, projectName: string, exec: Exec = realEx
     repos.push(r.name);
   }
   if (!graphs.length) throw new Error(`no repo could be indexed: ${skipped.join('; ')}`);
-  const out = graphFile(hub, projectName);
+  const out = graphFile(hub);
   mkdirSync(path.dirname(out), { recursive: true });
   let summary: string;
   if (graphs.length === 1) {
@@ -94,31 +94,31 @@ export function buildGraph(hub: string, projectName: string, exec: Exec = realEx
     summary = m.out.split('\n').find((l) => l.startsWith('Merged')) ?? 'merged';
   }
   writeFileSync(path.join(path.dirname(out), 'built.json'), JSON.stringify({ at: new Date().toISOString(), repos, skipped }, null, 2) + '\n');
-  ensureGraphServer(hub, projectName);
+  ensureGraphServer(hub);
   return { file: out, repos, skipped, summary };
 }
 
 /** Hours since the graph was built, or Infinity if it doesn't exist. */
-export function graphAgeHours(hub: string, project: string, now = Date.now()): number {
-  const f = graphFile(hub, project);
+export function graphAgeHours(hub: string, now = Date.now()): number {
+  const f = graphFile(hub);
   return existsSync(f) ? (now - statSync(f).mtimeMs) / 3_600_000 : Infinity;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const [cmd, project, hours] = process.argv.slice(2);
+  const [cmd, hours] = process.argv.slice(2);
   try {
-    if ((cmd === 'build' || cmd === 'ensure') && project) {
+    if (cmd === 'build' || cmd === 'ensure') {
       const max = Number(hours ?? 24);
-      if (cmd === 'ensure' && graphAgeHours(hub, project) < max) {
-        console.log(`graph of ${project} is fresh (${graphAgeHours(hub, project).toFixed(1)} h old)`);
+      if (cmd === 'ensure' && graphAgeHours(hub) < max) {
+        console.log(`graph is fresh (${graphAgeHours(hub).toFixed(1)} h old)`);
       } else {
-        const r = buildGraph(hub, project);
-        console.log(`graph of ${project}: ${r.summary} -> ${r.file}`);
+        const r = buildGraph(hub);
+        console.log(`graph: ${r.summary} -> ${r.file}`);
         for (const s of r.skipped) console.log(`  skipped ${s}`);
       }
     } else {
-      process.stderr.write('usage: graph.ts build|ensure <project> [hours]\n');
+      process.stderr.write('usage: graph.ts build | ensure [hours]\n');
       process.exit(2);
     }
   } catch (e) {

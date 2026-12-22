@@ -1,4 +1,4 @@
-// Tests for opening scanned profiles as a hub PR (scripts/factory/profiles-pr.ts).
+// Tests for opening scanned profiles as a PR on the factory (scripts/factory/profiles-pr.ts).
 // Real git against a local bare "hub origin"; gh is faked.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -26,8 +26,8 @@ test('opens the scanned profiles as a PR from a new branch, leaving the working 
   git(hub, 'commit', '-q', '-m', 'init');
   git(hub, 'push', '-q', 'origin', 'main');
   git(hub, 'remote', 'set-head', 'origin', 'main');
-  mkdirSync(path.join(hub, '.factory/scan/shop'), { recursive: true });
-  writeFileSync(path.join(hub, '.factory/scan/shop/api.yaml'), 'repo: api\napproved: false\ncheck: ["pnpm test"]\n');
+  mkdirSync(path.join(hub, '.factory/scan'), { recursive: true });
+  writeFileSync(path.join(hub, '.factory/scan/api.yaml'), 'repo: api\napproved: false\ncheck: ["pnpm test"]\n');
 
   const gh: string[][] = [];
   const exec: Exec = (cmd, args, cwd) => {
@@ -38,21 +38,21 @@ test('opens the scanned profiles as a PR from a new branch, leaving the working 
     const r = spawnSync(cmd, ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
     return { status: r.status, out: `${r.stdout}${r.stderr}`.trim() };
   };
-  const res = openProfilesPr(hub, 'shop', exec, new Date('2026-12-20T10:00:00Z'));
+  const res = openProfilesPr(hub, exec, new Date('2026-12-20T10:00:00Z'));
 
-  assert.equal(res.branch, 'claude/profiles-shop-20261220t100000');
+  assert.equal(res.branch, 'claude/profiles-20261220t100000');
   assert.equal(res.pr, 'https://github.com/acme/hub/pull/7');
   assert.deepEqual(gh[0].slice(0, 5), ['pr', 'create', '--base', 'main', '--head']);
-  assert.match(git(origin, 'show', `${res.branch}:projects/shop/profiles/api.yaml`), /approved: false/);
+  assert.match(git(origin, 'show', `${res.branch}:profiles/api.yaml`), /approved: false/);
   assert.equal(git(hub, 'branch', '--show-current'), 'main', 'working copy stays on main');
-  assert.equal(existsSync(path.join(hub, 'projects')), false, 'nothing written into the working copy');
+  assert.equal(existsSync(path.join(hub, 'profiles')), false, 'nothing written into the working copy');
   assert.equal(git(hub, 'worktree', 'list').split('\n').length, 1, 'temporary worktree removed');
 });
 
 test('refuses invalid or missing scans', () => {
   const hub = mkdtempSync(path.join(tmpdir(), 'ppr-'));
-  assert.throws(() => openProfilesPr(hub, 'shop', () => ({ status: 0, out: '' })), /no scanned profiles/);
-  mkdirSync(path.join(hub, '.factory/scan/shop'), { recursive: true });
-  writeFileSync(path.join(hub, '.factory/scan/shop/api.yaml'), 'repo: web\napproved: false\ncheck: []\n');
-  assert.throws(() => openProfilesPr(hub, 'shop', () => ({ status: 0, out: '' })), /expected 'api'/);
+  assert.throws(() => openProfilesPr(hub, () => ({ status: 0, out: '' })), /no scanned profiles/);
+  mkdirSync(path.join(hub, '.factory/scan'), { recursive: true });
+  writeFileSync(path.join(hub, '.factory/scan/api.yaml'), 'repo: web\napproved: false\ncheck: []\n');
+  assert.throws(() => openProfilesPr(hub, () => ({ status: 0, out: '' })), /expected 'api'/);
 });

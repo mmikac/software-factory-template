@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { MCP_SERVERS } from '../add-project.ts';
+import { MCP_SERVERS } from '../init.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const read = (p: string) => readFileSync(path.join(root, p), 'utf8');
@@ -53,7 +53,7 @@ for (const t of trackers) {
   const r = recorded[t];
   const known = new Set([...r.tools, ...r.unconfirmed]);
 
-  test(`${t}: the endpoint add-project writes is the recorded one`, () => {
+  test(`${t}: the endpoint make init writes is the recorded one`, () => {
     assert.equal(MCP_SERVERS[t].name, r.server);
     assert.equal(MCP_SERVERS[t].url, r.endpoint);
   });

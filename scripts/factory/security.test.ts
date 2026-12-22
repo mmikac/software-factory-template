@@ -90,7 +90,7 @@ before(() => {
   prevWs = process.env.FACTORY_WORKSPACE;
   process.env.FACTORY_WORKSPACE = path.join(hub, '..', `${path.basename(hub)}-ws`);
   writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\nsecurity:\n  licenses:\n    allow: [MIT]\n    deny: [GPL]\n');
-  mkdirSync(path.join(hub, 'projects/shop/profiles'), { recursive: true });
+  mkdirSync(path.join(hub, 'profiles'), { recursive: true });
   const bare = path.join(hub, '..', `${path.basename(hub)}-origin`, 'api.git');
   mkdirSync(bare, { recursive: true });
   sh(bare, 'init', '-q', '--bare', '-b', 'main');
@@ -102,8 +102,8 @@ before(() => {
   sh(seed, 'commit', '-q', '-m', 'init');
   sh(seed, 'push', '-q', bare, 'main');
   writeFileSync(
-    path.join(hub, 'projects/shop/project.yaml'),
-    `tracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos:\n  - { name: api, owner: acme, repo: api, url: ${bare}, role: api, default_branch: main }\n`,
+    path.join(hub, 'project.yaml'),
+    `name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos:\n  - { name: api, owner: acme, repo: api, url: ${bare}, role: api, default_branch: main }\n`,
   );
 });
 
@@ -113,7 +113,7 @@ after(() => {
 });
 
 test('securityCheck reports new secrets, only new advisories, and new licenses; blocks on any block', () => {
-  const r0 = createWorktrees(hub, 'shop', 'SHOP-1', [], undefined, () => ({ status: 0, out: '' }));
+  const r0 = createWorktrees(hub, 'SHOP-1', [], undefined, () => ({ status: 0, out: '' }));
   const wt = path.join(r0.dir, 'api');
   writeFileSync(path.join(wt, 'package.json'), JSON.stringify({ name: 'api', dependencies: { a: '1.0.0', gpl: '^2', ok: '^1' } }));
   writeFileSync(path.join(wt, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n# changed\n');
@@ -136,7 +136,7 @@ test('securityCheck reports new secrets, only new advisories, and new licenses; 
     if (cmd === 'npm') return { status: 0, out: JSON.stringify(args[1].startsWith('gpl@') ? 'GPL-3.0' : 'MIT') };
     return { status: null, out: '' }; // gitleaks not installed
   };
-  const r = securityCheck(hub, 'shop', 'shop-1', exec);
+  const r = securityCheck(hub, 'shop-1', exec);
   assert.equal(r.blocked, true);
   assert.equal(r.repos.length, 1);
   const msgs = r.repos[0].findings.map((f) => `${f.severity} ${f.check}: ${f.message}`);
@@ -152,9 +152,9 @@ test('securityCheck reports new secrets, only new advisories, and new licenses; 
 });
 
 test('securityCheck skips the audit when no manifest changed, and passes clean changes', () => {
-  const r0 = createWorktrees(hub, 'shop', 'SHOP-2', [], undefined, () => ({ status: 0, out: '' }));
+  const r0 = createWorktrees(hub, 'SHOP-2', [], undefined, () => ({ status: 0, out: '' }));
   writeFileSync(path.join(r0.dir, 'api', 'feature.ts'), 'export const x = 1;\n');
-  const r = securityCheck(hub, 'shop', 'SHOP-2', (cmd, args, cwd) => {
+  const r = securityCheck(hub, 'SHOP-2', (cmd, args, cwd) => {
     if (cmd !== 'git') return { status: null, out: '' };
     const g = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
     return { status: g.status, out: g.stdout.trim() };

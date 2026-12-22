@@ -4,14 +4,14 @@
 //   node scripts/factory/events.ts <TICKET> <step> [--title T] [--url U] [--pr repo=url]... [--note N]
 //
 // /pick calls it at each step. One JSON line per call in <hub>/.factory/events.jsonl:
-//   { at, project, ticket, step, title?, url?, prs?, note? }
-// The project is FACTORY_PROJECT (set by make claude / make pick), else the ticket key's.
+//   { at, ticket, step, title?, url?, prs?, note? }
+// The ticket must be on this factory's board.
 // The UI places each ticket on the Factory floor by its latest step.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listProjects, ticketKey } from './projects.ts';
+import { checkTicket, readProject } from './project.ts';
 
 /** Steps in the order a ticket moves through them; the UI maps them to stages. */
 export const STEPS = [
@@ -36,7 +36,6 @@ export type Step = (typeof STEPS)[number];
 
 export interface FactoryEvent {
   at: string;
-  project: string;
   ticket: string;
   step: Step;
   title?: string;
@@ -51,15 +50,13 @@ export function eventsFile(hub: string): string {
 
 const HTTP = /^https?:\/\/[^\s]+$/;
 
-export function makeEvent(hub: string, args: string[], env: NodeJS.ProcessEnv = process.env, now = new Date()): FactoryEvent {
+export function makeEvent(factory: string, args: string[], now = new Date()): FactoryEvent {
   const [ticketArg, step, ...rest] = args;
   if (!ticketArg || !step) throw new Error('usage: events.ts <TICKET> <step> [--title T] [--url U] [--pr repo=url]... [--note N]');
   if (!(STEPS as readonly string[]).includes(step)) throw new Error(`unknown step '${step}'; one of: ${STEPS.join(', ')}`);
   const ticket = ticketArg.toUpperCase();
-  const key = ticketKey(ticket);
-  const project = env.FACTORY_PROJECT || listProjects(hub).find((p) => p.keys.includes(key ?? ''))?.name;
-  if (!project) throw new Error(`no linked project has the key of ${ticket}; set FACTORY_PROJECT`);
-  const ev: FactoryEvent = { at: now.toISOString(), project, ticket, step: step as Step };
+  checkTicket(readProject(factory), ticket);
+  const ev: FactoryEvent = { at: now.toISOString(), ticket, step: step as Step };
   for (let i = 0; i < rest.length; i += 2) {
     const [flag, value] = [rest[i], rest[i + 1]];
     if (value === undefined) throw new Error(`${flag} needs a value`);
@@ -103,7 +100,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const ev = makeEvent(hub, process.argv.slice(2));
     appendEvent(hub, ev);
-    console.log(`event: ${ev.ticket} ${ev.step} (${ev.project})`);
+    console.log(`event: ${ev.ticket} ${ev.step}`);
   } catch (e) {
     process.stderr.write(`events: ${(e as Error).message}\n`);
     process.exit(2);

@@ -4,7 +4,7 @@
 //
 // State lives in the MAIN checkout's .factory/budget/<ID>.json, so every
 // worktree of the same ticket shares one budget. Limits come from
-// factory.config.yaml -> budgets.
+// factory.config.yaml -> budgets, overridden by project.yaml -> settings.budgets.
 //
 //   node scripts/factory/budget.ts check <ID>            exit 0 ok, 3 breaker open / over budget
 //   node scripts/factory/budget.ts fix-round <ID> [--reason "..."]
@@ -21,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { getPath, loadConfig } from './config.ts';
 
 export const BREAKER_EXIT = 3;
 
@@ -110,9 +110,9 @@ function mainRoot(cwd: string): string {
   return path.dirname(common);
 }
 
-export function loadBudgets(configPath: string): Limits {
-  const cfg = existsSync(configPath) ? (parse(readFileSync(configPath, 'utf8')) ?? {}) : {};
-  const b = (cfg as { budgets?: Record<string, unknown> }).budgets ?? {};
+/** Budgets from the factory's settings: factory.config.yaml, overridden by project.yaml settings. */
+export function loadBudgets(factoryRoot: string): Limits {
+  const b = (getPath(loadConfig(factoryRoot), 'budgets') ?? {}) as Record<string, unknown>;
   return {
     maxTurnsPerStep: Number(b.max_turns_per_step ?? 60),
     maxTokensPerTicket: Number(b.max_tokens_per_ticket ?? 2_000_000),
@@ -276,7 +276,7 @@ export function run(argv: string[], { store, limits, now = () => new Date().toIS
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const root = mainRoot(process.cwd());
-    const limits = loadBudgets(path.join(process.env.FACTORY_CONFIG_DIR ?? root, 'factory.config.yaml'));
+    const limits = loadBudgets(process.env.FACTORY_CONFIG_DIR ?? root);
     const { code, out } = run(process.argv.slice(2), { store: createStore(root), limits });
     (code === 0 ? process.stdout : process.stderr).write(out + '\n');
     process.exit(code);
