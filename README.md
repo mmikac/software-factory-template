@@ -1,6 +1,8 @@
 # software-factory-template
 
-A **software factory hub**: a pure Claude Code setup that turns tickets on your Linear or Jira board into reviewed, tested, compliant pull requests in your GitHub repos. It runs locally on each developer's laptop, runs no services, and is never installed into your projects: you link a board and any number of repos to it, and keep several projects apart.
+A **software factory template**: a pure Claude Code setup that turns tickets on your Linear or Jira board into reviewed, tested, compliant pull requests in your GitHub repos. It runs locally on your laptop, runs no services, and is never installed into your projects.
+
+**One factory per project:** clone this template as a new factory, run `make init` to connect one board and all of its repos, and you're set. For another project, make another factory. `make factory-update` brings in later template improvements as a reviewed PR.
 
 - **Design:** [`docs/factory/SPEC.md`](docs/factory/SPEC.md)
 - **Set up:** [`SETUP.md`](SETUP.md)
@@ -11,20 +13,20 @@ A **software factory hub**: a pure Claude Code setup that turns tickets on your 
 
 What's in it:
 - **Agents:** triage, advisor, coder, reviewer, compliance, scout. You keep four gates: answering questions, approving the plan, merging, releasing.
+- **Questions in a chat, not in comments:** when a ticket is unclear, you answer the advisor's questions in a chat in the Factory UI; only a short note and the final summary go on the ticket.
 - **`/pick`** for Linear or Jira: refine a ticket into questions and a plan, then code it in worktrees of the linked repos, tests first, with one linked PR per repo.
-- **Context:** one code graph per project across all its repos (graphify, over MCP), so agents read less code.
+- **Context:** one code graph across all the project's repos (graphify, over MCP), so agents read less code.
 - **Skills:** official ones from their maintainers, pinned (NestJS, PostgreSQL, Valkey, security review), plus ours for Hasura v2, migrations, S3, OpenSearch and compliance (OWASP, GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA).
-- **Safety:** a guard hook (no pushes to `main`, no force-push, no merge, no deploy, no `.env`, no crossing projects), the Stop hook running each repo's approved checks, budgets with a circuit breaker, `make security`, and compliance evidence in every PR.
-- **Factory UI:** `make ui`, a read-only local page: the Factory floor, what needs you, and token usage.
+- **Safety:** a guard hook (no pushes to `main`, no force-push, no merge, no deploy, no `.env`, clones read-only), the Stop hook running each repo's approved checks, budgets with a circuit breaker, `make security`, and compliance evidence in every PR.
+- **Factory UI:** `make ui`, one local page: what needs you, the questions chat, the Factory floor, and token usage.
 
 ```bash
 nvm use && corepack enable && make install
-make init                 # the hub: budgets, branch prefix, UI port; checks git, claude, gh
-make add-project          # a board (Linear or Jira) and every GitHub repo of one project
-make scan P=shop          # the scout proposes each repo's profile; review and merge that PR
-make graph P=shop         # the code graph across the repos
-make doctor P=shop        # is everything in place?
-make claude P=shop        # Claude Code for that project; /mcp to sign in, then /pick
+make init                 # asks everything once: Linear or Jira and the board, every repo, compliance, budgets
+make scan                 # the scout proposes each repo's profile; review and merge that PR
+make graph                # the code graph across the repos
+make doctor               # is everything in place?
+make claude               # Claude Code for this project; /mcp to sign in, then /pick
 make ui                   # the Factory UI
 ```
 

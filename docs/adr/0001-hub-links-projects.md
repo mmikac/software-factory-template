@@ -1,6 +1,6 @@
 # 0001. The factory is a hub that projects are linked to, not installed into
 
-- Status: Accepted
+- Status: Accepted (refined by [0010](0010-one-factory-per-project.md): one factory per project)
 - Date: 2026-12-21
 - Deciders: project owner
 

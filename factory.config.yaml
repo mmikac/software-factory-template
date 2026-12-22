@@ -1,8 +1,7 @@
-# Software factory configuration (docs/factory/SPEC.md section 15).
-# Written by `make init`; edit by hand afterwards if you like.
-# Hub-wide settings and defaults. Each project's tracker, board and repos are in
-# projects/<project>/project.yaml, written by `make add-project` (spec sections 4 and 5);
-# a project may override `statuses` there.
+# Software factory defaults (docs/factory/SPEC.md section 15). Owned by the template:
+# don't edit it in a factory (make factory-update merges new versions of it).
+# This factory's own choices go in project.yaml (written by `make init`), whose
+# `settings:` block is merged over this file (scope, budgets, git, ui, statuses...).
 # Everything marked (Phase N) is read by code that is not built yet.
 
 scope:

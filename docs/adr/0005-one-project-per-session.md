@@ -1,6 +1,6 @@
 # 0005. One project per Claude Code session
 
-- Status: Accepted
+- Status: Superseded by [0010](0010-one-factory-per-project.md)
 - Date: 2026-12-21
 - Deciders: project owner
 

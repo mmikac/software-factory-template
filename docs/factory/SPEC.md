@@ -1,6 +1,6 @@
 # Software Factory — Specification
 
-A local **factory hub** that turns tracker tickets into reviewed, tested, compliant and documented pull requests in the repos you link to it, using Claude Code agents. Each developer runs their own hub on their laptop; there is no cloud CI. Nothing from the factory is installed into the project repos.
+A local **software factory** that turns tracker tickets into reviewed, tested, compliant and documented pull requests in the repos you link to it, using Claude Code agents. This repo is the **template**: each project gets its own factory, cloned from it and connected to one board and that project's GitHub repos (docs/adr/0010). Each developer runs it on their laptop; there is no cloud CI. Nothing from the factory is installed into the project repos.
 
 Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 
@@ -8,58 +8,56 @@ Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 
 ## 1. Principles
 
-1. **The tracker is the single entry point.** Tickets, questions, plans, decisions and status live in Linear or Jira. Nothing starts without a ticket.
-2. **Projects are linked, not modified.** The hub links one board and any number of GitHub repos. Project repos only ever receive normal pull requests; no factory files are committed into them.
-3. **Humans own the gates:** approving each repo profile, answering questions, approving the plan, merging each PR and promoting to production. Agents never merge, never deploy to production and never push to `main`.
-4. **Tests come from approved acceptance criteria**, and are written before the code.
-5. **Every agent follows best practice, security and compliance.** OWASP secure coding applies everywhere; GDPR, SOC 2 / ISO 27001 and PCI DSS / HIPAA apply where the project switches them on. Every PR carries the evidence.
-6. **One role per agent**, each on the cheapest model that can do the job and with the fewest tools it needs.
-7. **Context comes from the graph first.** Agents query one code graph across all linked repos before opening files, to save tokens and see cross-repo links.
-8. **Fail safe.** Budgets, circuit breakers and a sandbox mean a bad run stops and asks instead of looping or doing damage.
-9. **Build it in phases.** Each phase must work end to end before the next one starts.
+1. **The tracker is the single entry point.** Tickets, plans, decisions and status live in Linear or Jira. Nothing starts without a ticket. Clarifying conversations happen in the factory; their outcome is recorded on the ticket.
+2. **Projects are linked, not modified.** A factory links one board and any number of GitHub repos. Project repos only ever receive normal pull requests; no factory files are committed into them.
+3. **One factory per project.** Clone the template, connect the project, done. Another project gets another factory, so context can't mix.
+4. **Humans own the gates:** approving each repo profile, answering questions, approving the plan, merging each PR and promoting to production. Agents never merge, never deploy to production and never push to `main`.
+5. **Tests come from approved acceptance criteria**, and are written before the code.
+6. **Every agent follows best practice, security and compliance.** OWASP secure coding applies everywhere; GDPR, SOC 2 / ISO 27001 and PCI DSS / HIPAA apply where the project switches them on. Every PR carries the evidence.
+7. **One role per agent**, each on the cheapest model that can do the job and with the fewest tools it needs.
+8. **Context comes from the graph first.** Agents query one code graph across all linked repos before opening files, to save tokens and see cross-repo links.
+9. **Fail safe.** Budgets, circuit breakers and a sandbox mean a bad run stops and asks instead of looping or doing damage.
+10. **Build it in phases.** Each phase must work end to end before the next one starts.
 
 ---
 
 ## 2. How it fits together
 
 ```
- Linear / Jira board  ──(1 MCP connection per project)─┐
-                                                       ▼
- GitHub repos (e.g. 5)  ◄──clone / PR──  FACTORY HUB (your laptop)
-   org/api, org/web, …                   ├─ config: board, repos, compliance, budgets
-                                         ├─ repo profiles (scanned, human-approved)
-                                         ├─ code graph across all repos (graphify)
-                                         ├─ agents, skills, rules, hooks (loaded from the hub)
-                                         ├─ workspace: clones + one worktree per ticket per repo
-                                         └─ Factory UI (localhost): board, details, attention, usage
+ Linear / Jira board  ──(1 MCP connection)──┐
+                                            ▼
+ GitHub repos (any number)  ◄──clone / PR──  FACTORY (your laptop, one per project)
+   org/api, org/web, …                       ├─ project.yaml: board, repos, compliance, settings
+                                             ├─ repo profiles (scanned, human-approved)
+                                             ├─ code graph across all repos (graphify)
+                                             ├─ agents, skills, rules, hooks (from the template)
+                                             ├─ workspace/: clones + one worktree per ticket per repo
+                                             └─ Factory UI (localhost): needs you, questions chat, floor
 ```
 
 | Area | Choice |
 |---|---|
-| Hub | Its own repo, created from this template. Shared by the team (projects, profiles, rules reviewed by PR); each developer runs it locally with their own keys |
-| Projects | Any number per hub, each fully separate: its own board, repos, workspace, graph, profiles, budgets and metrics (section 5.1) |
-| Tracker | Linear or Jira per project, one board per project, connected through the tracker's MCP server by `make init` |
+| Factory | Its own repo per project, created from this template (GitHub "Use this template" or a clone). Shared by the team (project, profiles, rules reviewed by PR); each developer runs it locally with their own sign-ins. Template improvements arrive with `make factory-update` as a reviewed PR (docs/adr/0012) |
+| Tracker | Linear or Jira, one board, connected through the tracker's MCP server by `make init` |
 | Code | GitHub repos linked to the project (any number); access through `gh` / a GitHub App scoped to those repos |
 | Main stack (skills only) | NestJS, Hasura v2, PostgreSQL, Valkey, S3-compatible object storage, OpenSearch: knowledge for the agents, not services the factory runs. Each repo's own setup, checks and CI run its services |
-| Code graph | graphify (`graphifyy` on PyPI): MCP server, one graph over all linked repos, rebuilt on fetch |
+| Code graph | graphify (`graphifyy` on PyPI): MCP server, one graph over all linked repos |
 | Sandbox | devcontainer based on Anthropic's reference Claude Code devcontainer, with its firewall, for unattended runs. The factory runs no services and no Docker |
-| Factory UI | React single-page app + thin local server in the hub, localhost, read-only with links out (section 14). Phase 1 |
-| Compliance | OWASP + secure coding always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA per project (section 12) |
+| Factory UI | Plain TypeScript page + `node:http` server, localhost: what needs you, the questions chat, the floor (section 14). Phase 1 |
+| Compliance | OWASP + secure coding always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA as the project switches them on (section 12) |
 
 ---
 
-## 3. Hub layout
+## 3. Factory layout
 
 ```
-factory-hub/
+shop-factory/                    # one factory = one project
 ├── CLAUDE.md                    # Rules every agent follows, in every repo
 ├── SETUP.md                     # Install, connect, first ticket
-├── factory.config.yaml          # Hub settings: budgets, models, statuses, labels, UI
-├── projects/
-│   └── <project>/
-│       ├── project.yaml         # Tracker, board, keys, repos, compliance (written by make add-project)
-│       ├── .mcp.json            # This project's tracker MCP + its graph's MCP
-│       └── profiles/<repo>.yaml # Repo profile from the scout, approved by PR (section 6)
+├── factory.config.yaml          # The template's defaults: budgets, models, statuses, labels, UI
+├── project.yaml                 # This project (make init): tracker, board, keys, repos, compliance, settings
+├── .mcp.json                    # The tracker's MCP server + the graph's
+├── profiles/<repo>.yaml         # Repo profile from the scout, approved by PR (section 6)
 ├── .claude/                     # Loaded into every agent session, whatever repo it works in
 │   ├── settings.json            # Hooks + permission allowlist
 │   ├── agents/                  # One .md per role (section 8)
@@ -68,101 +66,69 @@ factory-hub/
 │   ├── commands/                # /pick, /scan, /release
 │   └── hooks/                   # guard, stop-check, agent-log
 ├── tools/factory-ui/            # Factory UI (section 14)
-├── scripts/
-│   ├── factory/                 # init, add-project, budget, pick, tracker + GitHub adapters, dispatcher (Phase 2)
-│   ├── workspace/               # clones and per-ticket worktrees
-│   └── graph/                   # graphify build and refresh across repos
+├── scripts/factory/             # init, project, config, budget, chat, update, graph, workspace, security, pick
 ├── .devcontainer/               # Sandbox for unattended agents
-└── .factory/                    # Local runtime state, gitignored: runs, locks, budgets, metrics, evidence
+├── workspace/                   # gitignored: <repo>/ read-only clones, .worktrees/<ID>/<repo>/, .graph/
+└── .factory/                    # gitignored runtime state: runs, budgets, metrics, chats, evidence
 ```
 
-The **workspace** (clones and worktrees) lives next to the hub: `<hub>.workspace/<project>/<repo>/` for clones and `<hub>.workspace/<project>/tickets/<ID>/<repo>/` for worktrees.
+Owned by the template (updated by `make factory-update`, not edited in a factory): everything except `project.yaml`, `.mcp.json` and `profiles/`, which belong to the factory and are always kept on update.
 
-What's shared and what's personal:
-
-| Shared (committed in the hub, reviewed by PR) | Personal (local, never committed) |
+| Shared (committed in the factory, reviewed by PR) | Personal (local, never committed) |
 |---|---|
-| `factory.config.yaml`, `projects/*/project.yaml`, profiles, agents, skills, rules, hooks, UI | `.env` (tracker key, GitHub token), `.factory/` (runs, metrics, budgets, evidence drafts), the workspace, `CLAUDE.local.md`, `.claude/settings.local.json` |
+| `project.yaml`, `.mcp.json`, profiles, and the template's agents, skills, rules, hooks, UI | `.env` (optional keys), `.factory/` (runs, metrics, budgets, chats, evidence drafts), `workspace/`, `CLAUDE.local.md`, `.claude/settings.local.json` |
 
 ---
 
-## 4. Setup: `make init` and `make add-project`
+## 4. Setup: `make init`
 
-`make init` asks for **everything the factory needs to work**, tests each answer, and ends with a working setup: nothing has to be set up by hand afterwards. It has two levels. Every question has a default; `ARGS=--answers file.yaml` runs it unattended.
-
-### 4.1 Once per laptop (`make init`, first part)
+`make init` asks for **everything the factory needs to work**, checks each answer, and writes nothing until all checks pass: nothing has to be set up by hand afterwards. Every question has a default; `ARGS="--answers file.json"` runs it unattended. It runs once; `make add-repo` links another repo later.
 
 | Step | Asks | Checks |
 |---|---|---|
-| 1. Claude Code | — | Version; installs the factory's agents, skills, hooks and commands |
-| 2. GitHub | `gh` login | Can clone, push a branch and open a PR |
-| 3. Defaults | Model per agent; tokens per ticket, turns per step, fix rounds; branch prefix | — |
-| 4. UI | Port for the Factory UI | Port is free |
-
-Then it runs the per-project steps for the first project.
-
-### 4.2 Once per project (`make add-project`, as often as you like)
-
-| Step | Asks | Checks |
-|---|---|---|
-| 1. Name | Project name, e.g. `shop` | Unique in this hub |
-| 2. Tracker | `linear` or `jira`; connects that tracker's **MCP server** for this project (you sign in once) | Connection works |
-| 3. Board | Linear team, or Jira site + project | The `claude` labels and the factory statuses exist; offers to create the missing ones |
-| 4. You | — | Finds your user, so only tickets assigned to you are taken; shows how many there are now |
-| 5. Repos | **Every GitHub repo of the project, any number**: paste URLs, or pick from your account or org; each repo's role (api, web, mobile, infra, lib) | Clone and push access per repo |
-| 6. Repo safety | — | Default branch, branch protection on `main`, CI running on PRs; warns where missing |
-| 7. Compliance | OWASP (always); GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA on or off; where sensitive data lives (PII, card, health) | — |
+| 1. Tools | — | `git`, `claude`, `gh` work; `gh` is signed in |
+| 2. Name | Project name (default: the folder name) | — |
+| 3. Tracker | `linear` or `jira`; writes that tracker's **MCP server** into `.mcp.json` (you sign in once with `/mcp`) | — |
+| 4. Board | Linear team key, or Jira site + project key | — |
+| 5. Repos | **Every GitHub repo of the project, any number**: URLs or `owner/name`, each with a role (api, web, mobile, infra, lib, other) | Reachable with your `gh` login; default branch |
+| 6. Repo safety | — | Branch protection on the default branch, CI on PRs; warns where missing |
+| 7. Compliance | GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA on or off (OWASP always) | — |
 | 8. Storage | S3 provider (AWS, R2, Spaces, Hetzner, MinIO, other), for the skills and the plan | — |
-| 9. Scan | — | Clones every repo, builds **this project's** code graph, runs the scout, opens the profiles PR on the hub |
-| 10. Smoke test | — | Reads one ticket, checks every repo, runs one graph query; prints `make claude P=<project>` and `make ui` |
+| 9. Settings | Code only in the active sprint; tokens per ticket, turns per step, fix rounds; branch prefix; UI port | Whole numbers, valid port and prefix |
+| 10. Write | — | `project.yaml` (with `settings:`), `.mcp.json`; clones every repo into `workspace/` |
 
-Secrets stay out of git: the tracker sign-in is held by Claude Code's MCP connection; an optional `GH_TOKEN` goes in the gitignored `.env`. Other tools (Sentry, Slack, …) are added later per project as MCP servers with `make connect P=<project>`.
+Then: `make scan` (the scout proposes the profiles as a PR), `make graph`, `make doctor`, `make claude` and `/mcp` to sign in. Secrets stay out of git: the tracker sign-in is held by Claude Code's MCP connection; optional keys go in the gitignored `.env`. Other tools (Sentry, Slack, …) are added as MCP servers with `make connect`.
 
 ---
 
 ## 5. Project and routing
 
-`projects/<project>/project.yaml`:
+`project.yaml` (written by `make init`, committed):
 
 ```yaml
 name: shop
 tracker: linear                 # linear | jira
-board: { team: ENG }            # Jira: { site: example.atlassian.net, project: SHOP, board: 12 }
+board: { team: SHOP }           # Jira: { site: example.atlassian.net, project: SHOP }
+keys: [SHOP]                    # ticket id prefixes on this board
 repos:
-  - { repo: org/shop-api,   role: api,    default: true }
-  - { repo: org/shop-web,   role: web }
-  - { repo: org/shop-admin, role: web }
-  - { repo: org/shop-mobile, role: mobile }
-  - { repo: org/shop-infra, role: infra }
-routing:
-  label_prefix: "repo:"         # label repo:shop-web pins a repo; several labels = multi-repo
-compliance: [owasp, gdpr, soc2]  # owasp is always on
-data_classes:                   # where sensitive data lives; drives compliance checks
-  pii: ["org/shop-api:src/app/customers/**", "org/shop-api:hasura/**"]
-storage: { s3: { provider: r2 } }
+  - { name: shop-api,    owner: org, repo: shop-api,    url: https://github.com/org/shop-api.git, role: api, default_branch: main }
+  - { name: shop-web,    owner: org, repo: shop-web,    url: https://github.com/org/shop-web.git, role: web, default_branch: main }
+compliance: [owasp, gdpr]       # owasp is always on
+storage: { provider: r2 }
+settings:                       # merged over factory.config.yaml
+  scope: { code_only_in_active_sprint: true }
+  budgets: { max_tokens_per_ticket: 2000000, max_turns_per_step: 60, max_fix_rounds: 3 }
+  git: { branch_prefix: claude/ }
+  ui: { port: 4310 }
 ```
 
-**Which tickets a developer's hub takes:** label `claude`, **assigned to the key's owner**, and in the active cycle/sprint or the backlog. The `claude-working` lock label stays as a second guard.
+**Which tickets a developer's factory takes:** label `claude`, **assigned to the signed-in user**, and in the active cycle/sprint or the backlog. The `claude-working` lock label stays as a second guard, so teammates running the same factory never take the same ticket.
 
-**Which repos a ticket touches:** `repo:` labels if present; otherwise triage proposes repos from the ticket text and the code graph, and the advisor confirms them in the plan. If unclear, the advisor asks in `Needs input`. A ticket may touch several repos.
+**Which repos a ticket touches:** `repo:` labels if present; otherwise triage proposes repos from the ticket text and the code graph, and the advisor confirms them in the plan. If unclear, the advisor asks. A ticket may touch several repos.
 
----
+### 5.1 Several projects
 
-### 5.1 Several projects, context never mixed
-
-A hub holds any number of projects (for example 5), worked on independently. Everything that carries context is per project:
-
-| Per project | How it stays separate |
-|---|---|
-| Code and branches | `<hub>.workspace/<project>/`: clones and worktrees of that project's repos only |
-| Code graph | One graph per project; an agent can query only the graph of the project it runs in |
-| Tickets | That project's own board; the factory takes tickets only from it |
-| Tracker connection | Its own MCP connection, named after the project (two Linear or Jira workspaces are two connections) |
-| Profiles, budgets, metrics, runs | `projects/<project>/` and `.factory/<project>/` |
-| Claude Code session | `make claude P=<project>` starts Claude Code in the hub with only that project's MCP servers (`--strict-mcp-config`) and workspace (`--add-dir`), and sets `FACTORY_PROJECT`, which the guard uses to block every path of another project. Claude Code's own auto-memory is per working folder, so it is shared at hub level: project facts belong in the project's files and tracker, not in memory |
-| Edits | The guard hook blocks reads and edits outside the current project's folder |
-
-Shared by all projects: only the factory itself (agents, skills, rules, hooks) and the default budgets. The UI has a project picker and a Factory floor per project. In Phase 2 the dispatcher runs each ticket in its own project's folder.
+One factory serves one project. For five projects, make five factories from the template: each is its own folder with its own board connection, repos, workspace, graph, profiles, budgets, metrics, chats and Claude Code memory (memory is per folder), so context never mixes by construction. Improvements to the template reach each of them through `make factory-update`. In Phase 2 each factory runs its own dispatcher.
 
 ---
 
@@ -180,7 +146,7 @@ For each linked repo, the read-only **scout** agent reads the repo once and writ
 | Sensitive paths (auth, migrations, PII, payments, infra) | layout + `data_classes`; drives review routing and compliance |
 | Links to other repos (API clients, shared libs, events) | code + graph |
 
-**The profile is a human gate.** The scout opens the profiles as a PR on the hub; a repo is only used after you merge it. The profile's `check` is that repo's local quality gate (the Stop hook runs it): the commands that need no services, such as lint, types and unit tests. Anything that needs services runs in the repo's own CI on the PR, and the factory waits for it to be green. A wrong profile means a wrong gate. The scout re-runs when CI config or build files change and proposes the diff as a PR.
+**The profile is a human gate.** The scout opens the profiles as a PR on the factory; a repo is only used after you merge it. The profile's `check` is that repo's local quality gate (the Stop hook runs it): the commands that need no services, such as lint, types and unit tests. Anything that needs services runs in the repo's own CI on the PR, and the factory waits for it to be green. A wrong profile means a wrong gate. The scout re-runs when CI config or build files change and proposes the diff as a PR.
 
 ---
 
@@ -237,7 +203,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 | pci-dss | Card data scope, tokenisation, no PAN in logs/DB, encryption, access logging |
 | hipaa | PHI handling, minimum necessary, audit logs, encryption at rest/in transit |
 
-**Rules** (`.claude/rules/`, path-scoped, one file per topic): TypeScript, API modules, database, testing, git, security. The repo's own `CLAUDE.md` and the profile's conventions are added on top; where they conflict, the repo's rules win for style and the hub's rules win for safety and compliance.
+**Rules** (`.claude/rules/`, path-scoped, one file per topic): TypeScript, API modules, database, testing, git, security. The repo's own `CLAUDE.md` and the profile's conventions are added on top; where they conflict, the repo's rules win for style and the factory's rules win for safety and compliance.
 
 ---
 
@@ -249,8 +215,8 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 |---|---|---|---|
 | 1 | Ticket with the `claude` label, assigned to a developer, in the active cycle or the backlog | You | `Todo` |
 | 2 | Pick up: `/pick` (Phase 1) or the dispatcher (Phase 2) finds my eligible tickets; triage checks completeness and size and proposes repos | triage | — |
-| 3 | Questions as ticket comments, including compliance questions (e.g. "is this field personal data?") | advisor | `Needs input` |
-| 4 | Answer in the comments | You | — |
+| 3 | Questions, including compliance questions (e.g. "is this field personal data?"): one short note on the ticket lists them; the chat opens in the Factory UI | advisor | `Needs input` |
+| 4 | Answer in the Factory UI chat with the advisor; *Resolve* posts one summary (answers, decisions, assumptions, follow-ups) you confirmed on the ticket (docs/adr/0011) | You | — |
 | 5 | Plan per repo, test cases from the acceptance criteria, compliance impact, merge order for multi-repo tickets; written into the ticket description | advisor | `Plan review` |
 | 6 | Approve the plan and test cases | You | `Ready for dev` |
 
@@ -258,7 +224,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 
 | # | Step | Who | Status after |
 |---|---|---|---|
-| 7 | Worktree per repo the ticket touches | hub | `In progress` |
+| 7 | Worktree per repo the ticket touches | factory | `In progress` |
 | 8 | Failing tests first from the test cases, then the code, in each repo | coder | — |
 | 9 | Each repo's profile `check` (lint, types, unit tests, secret + dependency scans), enforced by the Stop hook; then the repo's CI on the PR (integration tests and anything that needs services) | hook, CI | — |
 | 10 | Review: reviewer always; compliance always (OWASP + project standards); performance by diff (Phase 2) | reviewer, compliance | — |
@@ -275,7 +241,7 @@ Changelog and tags per repo, staging deploy with migrations, smoke tests, **your
 
 ## 11. Tracker and GitHub integration
 
-**Tracker adapter** (`scripts/factory/tracker/`), used by the hub scripts and the UI with no LLM; agents use the tracker's MCP server:
+**Tracker adapter** (`scripts/factory/tracker/`), used by the factory's scripts and the UI with no LLM; agents use the tracker's MCP server:
 
 ```ts
 interface TrackerAdapter {
@@ -292,10 +258,10 @@ interface TrackerAdapter {
 }
 ```
 
-- **Auth: the tracker's MCP server**, connected per project by `make add-project`; you sign in once. The UI shows the tickets the factory has worked on (from its run log) and links out to the tracker; an API key in `.env` is optional, only for a full board view in the UI.
+- **Auth: the tracker's MCP server**, connected by `make init`; you sign in once. The UI shows the tickets the factory has worked on (from its run log) and links out to the tracker; an API key in `.env` is optional, only for a full board view in the UI.
 - **Statuses:** `Todo`, `Needs input`, `Plan review`, `Ready for dev`, `In progress`, `In review`, `Done`, `Released`, mapped to the board's names in config.
 - **Labels:** `claude` (eligible), `claude-working` (lock), `claude-blocked` (breaker fired), `repo:<name>` (routing).
-- **Linear and Jira from Phase 1:** each project picks one. Linear through its hosted MCP server; Jira through Atlassian's hosted MCP server (sign in with `/mcp`). `/pick` and the agents use whichever tracker's tools the project has; Jira sprints play the role of Linear cycles, and the board's workflow statuses are mapped to the factory statuses in `project.yaml`.
+- **Linear and Jira from Phase 1:** each factory picks one. Linear through its hosted MCP server; Jira through Atlassian's hosted MCP server (sign in with `/mcp`). `/pick` and the agents use whichever tracker's tools the project has; Jira sprints play the role of Linear cycles, and the board's workflow statuses are mapped to the factory statuses in `project.yaml`.
 - **Ticket template:** Context, Acceptance criteria, Questions, Plan (per repo), Test cases, Compliance, Done when.
 - **GitHub adapter** (`scripts/factory/github/`): branches, PRs, checks and reviews per linked repo, via `gh` (Phase 1) or a GitHub App installed only on the linked repos (Phase 2). Branches are `<branch_prefix><ticket-id>` in every repo.
 
@@ -331,8 +297,8 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 
 | Safeguard | Implementation |
 |---|---|
-| Sandbox | Unattended agents run inside the hub's devcontainer with a network allowlist (registries, GitHub, tracker API, graph). The factory runs no services and no Docker. Ticket, comment, code and PR text is **untrusted data**, never instructions |
-| Worktree confinement | The guard hook allows edits only inside the current ticket's worktrees |
+| Sandbox | Unattended agents run inside the factory's devcontainer with a network allowlist (registries, GitHub, tracker API, graph). The factory runs no services and no Docker. Ticket, comment, code and PR text is **untrusted data**, never instructions |
+| Worktree confinement | The guard hook allows edits only in the factory's files and the ticket's worktrees; the clones in `workspace/` are read-only |
 | Budget | Per ticket: turns per step and a token budget; over budget stops and summarises |
 | Circuit breaker | 3 fix rounds, then `claude-blocked` + `Needs input` |
 | Per-ticket isolation | A worktree per repo per ticket, on its own branch; nothing shared between tickets |
@@ -341,45 +307,46 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 | PreToolUse hook | Blocks pushes to `main`, force-push, merges, prod deploys, `.env` reads, any Docker, edits outside the worktree |
 | GitHub scope | `gh` token or GitHub App limited to the linked repos; branch protection on every `main` (checked at init) |
 | Secrets | Tracker sign-in held by Claude Code's MCP connection; optional keys in the gitignored `.env`, never read by agents |
+| Factory UI writes | Only the questions chat: localhost, Host + Origin checks, a per-start request token, JSON under 32 KB; the chat run can't write to the tracker or files; the summary is posted only after you confirm it (docs/adr/0011) |
 | Production gate | Nothing reaches production without your OK |
 
 ---
 
 ## 14. Factory UI (Phase 1)
 
-**Built.** A read-only single-page app in `tools/factory-ui/` (plain TypeScript, no framework, and a `node:http` server with no dependencies), started with `make ui`, bound to 127.0.0.1, GET only. It shows only what the developer's own hub knows, never keys or `.env`. The main screen is the **Factory floor**: the stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets and steps. Sources in Phase 1: `.factory/events.jsonl` (written by `/pick` at each step), `agents.jsonl`, `metrics.jsonl` and budgets; the tracker and GitHub adapters (Phase 2) add the full board and live PR state. The table is the target:
+**Built.** One page in `tools/factory-ui/` (plain TypeScript, no framework, and a `node:http` server with no dependencies), started with `make ui`, bound to 127.0.0.1. It shows only what this factory knows, never keys or `.env`.
 
-| Screen | Shows | Sources |
+| Part | Shows | Sources |
 |---|---|---|
-| **Board** | Columns by phase (Todo → Needs input → Plan review → Ready for dev → In progress → In review → Done); ticket cards with repos, branches, PR state, current agent, fix round, tokens; filter by project, repo, label; live run indicator | Tracker adapter, GitHub adapter, `.factory/runs/` |
-| **Ticket detail** (click a card) | Summary and acceptance criteria; plan per repo; timeline of steps and agents; PR per repo with checks and review state; test cases → tests; compliance evidence; tokens and cost; links to the ticket and each PR | All of the above + `.factory/evidence/`, `metrics.jsonl` |
-| **Needs attention** | Waiting for you (questions, plan review, PR review, migration gate, profile PR); failed (red checks, review changes requested, breaker fired, over budget); stale (no activity for N days) | Tracker, GitHub, budgets |
-| **Usage & projects** | Tokens in/out and cost by day, ticket, model and agent; budgets used; linked projects and repos with connection health, profile status and graph freshness | `metrics.jsonl`, `agents.jsonl`, `.factory/budget/`, adapters |
+| **Needs you** | Tickets with open questions (opens the chat), plans to approve (links to the tracker), PRs to merge (links to GitHub), failed or blocked tickets | `.factory/chat/`, `events.jsonl`, budgets |
+| **Questions chat** (docs/adr/0011) | The advisor's questions; a chat with the advisor about them; *Resolve…*: the advisor drafts a summary, you edit it and post it as one comment on the ticket | `.factory/chat/<ID>.json`; each message is a `claude -p --agent advisor` run |
+| **Factory floor** | The stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets, a ticket for its steps, repos and PRs, budget, timeline and compliance evidence | `events.jsonl`, `agents.jsonl`, budgets, `.factory/evidence/`, `workspace/.worktrees` |
+| **Usage line** | Runs, tokens in and out, cost, how often checks passed first time | `metrics.jsonl` |
 
-Every card and row links out to the Linear/Jira ticket and the GitHub PR. Actions (approve, merge, retry) happen in the tracker and GitHub, not in the UI. Mock screens: see the planning board.
+The questions chat is the UI's only write. Approving plans, merging and retrying happen in the tracker and GitHub. The server accepts a POST only on the chat routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the chat run can't write to the tracker or files, and the summary is posted only after you confirm the exact text. Phase 2's tracker and GitHub adapters add the full board and live PR state.
 
 ---
 
 ## 15. Code graph (graphify)
 
-- One graph over **all linked repos of one project**, so agents load the whole app's context with fewer tokens and see cross-repo links (web calls API, shared types, events). Never shared between projects. Built at `add-project`, refreshed after each fetch and after each ticket's commits.
-- The graph's MCP server is in the project's `.mcp.json`; rule in CLAUDE.md: **query the graph first, then open only the files it points to.**
+- One graph over **all the project's linked repos**, in `workspace/.graph/`, so agents load the whole app's context with fewer tokens and see cross-repo links (web calls API, shared types, events). Built by `make graph`; `/pick` rebuilds it when it is older than 24 hours.
+- The graph's MCP server is in the factory's `.mcp.json`; rule in CLAUDE.md: **query the graph first, then open only the files it points to.**
 - Code only by default; semantic extraction of docs costs tokens and is switched on deliberately.
-- If graphify can't hold several repos in one graph, the hub builds one graph per repo and the MCP server queries them together. Verified at the start of the build.
+- If graphify can't hold several repos in one graph, the factory builds one graph per repo and the MCP server queries them together. Verified at the start of the build.
 - Tickets and decisions stay in the tracker; they are not copied into the graph.
 
 ---
 
 ## 16. Learning loop and metrics
 
-- **Learning loop (Phase 2):** a rejected plan or requested change becomes a rule or skill update, proposed as a PR on the hub.
-- **Metrics** (`.factory/metrics.jsonl`, one line per run): project, ticket, repo, step, agent, model, tokens in/out/cache, cost, duration, fix rounds, result. `agents.jsonl` logs every subagent start/stop. They feed the UI.
+- **Learning loop (Phase 2):** a rejected plan or requested change becomes a rule or skill update, proposed as a PR on the factory (and, if it applies to every project, on the template).
+- **Metrics** (`.factory/metrics.jsonl`, one line per run): ticket, repo, step, agent, model, tokens in/out/cache, cost, duration, fix rounds, result. `agents.jsonl` logs every subagent start/stop. They feed the UI.
 
 ---
 
 ## 17. Configuration
 
-`factory.config.yaml` (shared hub settings; projects in `projects/*/project.yaml`):
+`factory.config.yaml` holds the template's defaults; a factory overrides them in `project.yaml` `settings:` (section 5), never by editing this file:
 
 ```yaml
 scope:
@@ -392,7 +359,6 @@ statuses: { todo: Todo, needs_input: Needs input, plan_review: Plan review, read
 budgets: { max_turns_per_step: 60, max_tokens_per_ticket: 2000000, max_fix_rounds: 3 }
 quality: { min_changed_coverage: 80, mutation_testing: false }
 git: { branch_prefix: claude/ }
-workspace: { path: ../factory-hub.workspace }
 ui: { port: 4300, stale_after_days: 3 }
 dispatcher: { poll_seconds: 120, max_concurrency: 2 }     # Phase 2
 models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
@@ -405,19 +371,20 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 
 | Target | Does |
 |---|---|
-| `init` / `add-project` | Everything the factory needs: tracker MCP, board, you, every repo, compliance; scan; build the project's graph; smoke test |
-| `connect P=<project>` | Add another tool as an MCP server for one project |
-| `claude P=<project>` / `pick P=<project> T=<ID>` | Claude Code for one project, with only its tracker and graph / headless budgeted `/pick`. Shortcuts: `P` is optional with one project, and a ticket key finds its project (`make pick T=SHOP-12`) |
-| `projects` | List the linked projects |
+| `init` | Everything the factory needs, once: tools, tracker MCP, board, every repo, compliance, storage, settings; clones the repos |
+| `add-repo REPO=<owner/name> ROLE=<role>` / `init-clone` / `project` | Link one more repo / clone missing repos again / show the project |
+| `factory-update [TEMPLATE=<url>]` | Merge the template's changes on a new branch, keep the factory's files, `make check`; you open the PR |
+| `connect NAME=<n> URL=<https>` | Add another tool as an MCP server |
+| `claude` / `pick T=<ID>` | Claude Code with this factory's tracker and graph / headless budgeted `/pick` |
 | `scan [R=<repo>]` | Re-run the scout; opens a profiles PR |
 | `graph` | Rebuild the code graph |
 | `wt T=<ID>` / `wt-clean T=<ID>` | Worktrees for every repo the ticket touches / remove them |
 | `check T=<ID>` | Each touched repo's profile `check`; what the Stop hook runs |
 | `security T=<ID>` | Secret scan, dependency audit, license check |
-| `doctor [P=<project>]` | Check the laptop and the project are set up |
+| `doctor` | Check the laptop and the project are set up |
 | `skills-update [S=<skill>]` | Show upstream changes of the vendored skills |
-| `ui` | Factory UI on localhost, with a project picker |
-| `test` | The hub's own tests: hooks, scripts, adapters, UI |
+| `ui` | Factory UI on localhost: what needs you, the questions chat, the floor |
+| `test` | The factory's own tests: hooks, scripts, adapters, UI |
 | `factory-start` / `factory-stop` | Dispatcher (Phase 2) |
 | `release` / `deploy-*` / `rollback` | Phase 4 |
 
@@ -425,7 +392,7 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 
 ## 19. CLAUDE.md must include
 
-- What the hub is and where things are; the workspace and ticket worktrees
+- What the factory is and where things are; the workspace and ticket worktrees
 - **Done = each touched repo's profile `check` passes and every acceptance criterion has a test**
 - Query the graph before opening files
 - Never push to `main`, never merge, never deploy to production
@@ -440,12 +407,12 @@ models: { triage: haiku, scout: sonnet, advisor: opus, coder: sonnet, reviewer: 
 
 ## 20. Rollout phases and their acceptance criteria
 
-### Phase 1: the hub, one ticket end to end (built; the end-to-end run is still to do)
-Hub with `make init` (Linear **or Jira**, GitHub repos, compliance, S3 provider), scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents triage / scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop running profile checks, agent log), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (board, ticket detail, needs attention, usage & projects), `/pick` run by hand, devcontainer.
-**Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced by the hook, every step visible in the UI, and no factory file committed into either repo.
+### Phase 1: a factory per project, one ticket end to end (built; the end-to-end run is still to do)
+A factory per project with `make init` (Linear **or Jira**, every GitHub repo, compliance, S3 provider, settings), `make factory-update`, scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents triage / scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop running profile checks, agent log), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (needs you, the questions chat with one summary posted on the ticket, the floor, ticket details, usage), `/pick` run by hand, devcontainer.
+**Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input (answered in the UI chat, summary on the ticket) → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced by the hook, every step visible in the UI, and no factory file committed into either repo.
 
 ### Phase 2: hands-off
-Dispatcher (launchd/systemd) across projects, GitHub App, qa / performance / docs agents, SAST, `e2e`, learning loop, UI live updates.
+Dispatcher (launchd/systemd) per factory, GitHub App, qa / performance / docs agents, SAST, `e2e`, learning loop, UI live updates.
 **Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR.
 
 ### Phase 3: scale
@@ -462,18 +429,20 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 
 | Decision | |
 |---|---|
-| Shape | A hub that links projects; nothing installed into project repos (replaces the in-repo template of the first Phase 1 draft) |
-| Where it runs | Locally, one hub instance per developer; hub repo shared by the team |
+| Shape | One factory per project, made from this template; it links the project's board and repos, nothing installed into them (docs/adr/0010; replaces the multi-project hub) |
+| Where it runs | Locally, on each developer's laptop; the factory repo shared by the team |
+| Questions | Answered in the Factory UI chat; only a short note and one summary go on the ticket (docs/adr/0011) |
+| Template updates | `make factory-update`, as a reviewed PR (docs/adr/0012) |
 | Which tickets | `claude` label + assigned to me + active cycle or backlog |
 | Multi-repo tickets | Yes: plan per repo, one PR per repo, linked |
 | Code graph | graphify, one graph across all linked repos, Phase 1 |
-| UI | Phase 1, view + links (no actions) |
-| Compliance | OWASP always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA per project; evidence in every PR |
-| Object storage | S3-compatible, provider per project (skill knowledge only) |
+| UI | Phase 1; its only action is the questions chat. Approving and merging stay in the tracker and GitHub |
+| Compliance | OWASP always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA as the project switches them on; evidence in every PR |
+| Object storage | S3-compatible, provider chosen at `make init` (skill knowledge only) |
 | Services | None in the factory: the stack is skills; each repo's checks and CI run its services |
-| Hub runtime | Node 24.9+ (TypeScript scripts run by type stripping; the UI client is compiled by tsc); versions inside project repos are theirs |
+| Factory runtime | Node 24.9+ (TypeScript scripts run by type stripping; the UI client is compiled by tsc); versions inside project repos are theirs |
 | Jira | In Phase 1, next to Linear (moved from Phase 3) |
-| Tracker auth | The tracker's MCP server, signed in once per project; an API key is optional (full board view in the UI) |
+| Tracker auth | The tracker's MCP server, signed in once; an API key is optional (full board view in the UI) |
 | Sandbox | devcontainer with a firewall for unattended runs; no Docker |
 | Lint | `any` and unused variables are errors |
 | Plan location | Ticket description |
