@@ -1,6 +1,6 @@
 # 0004. Trackers through their hosted MCP servers, with a recorded tool contract
 
-- Status: Accepted
+- Status: Superseded by 0013
 - Date: 2026-12-21
 - Deciders: project owner
 

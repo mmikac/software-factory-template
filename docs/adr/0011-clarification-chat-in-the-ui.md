@@ -1,6 +1,6 @@
 # 0011. Open questions are answered in a chat in the Factory UI
 
-- Status: Accepted
+- Status: Accepted; since 0013 the workflow opens the chat, posting is one API call without a model, and since 0014 chats live in the SQLite store
 - Date: 2026-12-22
 - Deciders: project owner
 

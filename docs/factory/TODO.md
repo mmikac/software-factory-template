@@ -3,34 +3,33 @@
 Phase 1 is built and waits for its end-to-end check on a laptop. Phases 2–4 below are **not built yet**; they follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
 
 ## Phase 1: a factory per project (built; to verify on a laptop)
-Built: one factory per project (docs/adr/0010): `make init` (tracker, board, every repo with gh checks, compliance, storage, settings, clones into `workspace/`), `make add-repo`, `make factory-update` (template updates as a reviewed PR), the questions chat in the Factory UI with one summary posted on the ticket (docs/adr/0011), Linear and Jira in `/pick` and the agents, agents triage / advisor / coder / reviewer / scout / compliance, `make scan` (repo profiles as a PR on the factory), ticket worktrees in the linked repos with one PR per repo, profile checks in the Stop hook, `make graph` (graphify across a project's repos, served over MCP), vendored official skills (`vendor.lock.json`, `make skills-update`) plus our Hasura, migration and compliance skills, `make security`, the Factory UI (`make ui`), `make connect`, `make doctor`, budgets + circuit breaker, devcontainer.
+Built: one factory per project (docs/adr/0010): `make init` (tracker, board, every repo with gh checks, compliance, storage, settings, clones into `workspace/`), `make add-repo`, `make factory-update` (template updates as a reviewed PR), the questions chat in the Factory UI with one summary posted on the ticket (docs/adr/0011), the workflow as a program with checkpoints (`make pick`, docs/adr/0013), Linear and Jira through their APIs, the SQLite store and board sync (0014), agents advisor / coder / reviewer / scout / compliance, `make scan` (repo profiles as a PR on the factory), ticket worktrees in the linked repos with one PR per repo, profile checks before every PR, `make graph` (graphify across a project's repos, kept current, with calls between repos and context packs: 0015), vendored official skills (`vendor.lock.json`, `make skills-update`) plus our Hasura, migration and compliance skills, `make security`, the Factory UI (`make ui`), `make connect`, `make doctor`, budgets + circuit breaker, devcontainer.
 
 **Done when** (spec section 20): one real ticket goes from Todo to merged PRs on a real Linear board and on a real Jira board. Not verified yet; these could not be run where the factory was built:
 
 | To verify | How |
 |---|---|
-| Tracker MCP tool names (Linear's and Atlassian's) match `.claude/settings.json` and the agents | `make claude`, then `/mcp` lists the tools |
-| A real Claude Code session with `--mcp-config`, `--strict-mcp-config` | `make claude` |
+| The Linear and Jira clients against the real APIs (tested here against a fake server; Linear's queries were checked against its published schema) | `make init` or `make doctor`, then a ticket |
+| Agent runs with the real CLI: `--agent`, `--json-schema`, `--session-id` / `--resume`, `--strict-mcp-config` | `make pick` |
 | The `graph` MCP server inside Claude Code | in `make claude`, ask an agent to query the graph |
-| The questions chat against a real tracker: `claude -p --agent advisor` with `--session-id` / `--resume`, the denied tools, posting and verifying the summary | a ticket with open questions, then `make ui` |
+| The questions chat against a real ticket | a ticket with open questions, then `make ui` |
 | The devcontainer image build | open the repo in the devcontainer |
-| A ticket end to end, on Linear and on Jira | `make doctor`, then `/pick <ID>` |
+| A ticket end to end, on Linear and on Jira | `make doctor`, then `make pick T=<ID>` |
+| Token use: the `tokens per step` table before and after a change of prompts or models, on the same kind of ticket | `make ui` |
 | `make factory-update` from a factory made with "Use this template" | after the template's next change |
 
 Dropped from Phase 1: packaging the factory as a Claude Code plugin. Sessions start in the factory (`make claude`), whose `workspace/` holds the worktrees, so the agents, skills and hooks already load from it.
 
 ## Phase 2: hands-off
-First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`, proposed: NestJS).
+First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`).
 
 | Item | Stub / place |
 |---|---|
-| Dispatcher for the factory (no LLM in the loop; locks, worktrees, `claude -p "/pick <ID>"` in the devcontainer); start at login (launchd / systemd) | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |
-| Tracker adapter interface + Linear and Jira adapters for the dispatcher and UI | `scripts/factory/tracker/adapter.ts` |
+| Dispatcher for the factory: a loop around `make pick` in the devcontainer, up to `max_concurrency` tickets; start at login (launchd / systemd) | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |
 | GitHub App limited to the linked repos | SETUP.md |
 | `qa` agent: acceptance tests green in each repo's CI, evidence in the PR | add `.claude/agents/qa.md` |
-| `performance` and `docs` agents; diff-based review routing | add `.claude/agents/*.md`; `/pick` |
-| Board check in `init` and `doctor`: the `claude` labels and factory statuses exist (needs the tracker adapter) | `scripts/factory/doctor.ts` |
-| Cross-repo contract edges in the graph (GraphQL schema and generated clients, OpenAPI) | `scripts/factory/graph.ts` |
+| `performance` and `docs` agents; diff-based review routing | add `.claude/agents/*.md`; `scripts/factory/workflow.ts` |
+| OpenAPI documents and generated clients as another source of links between repos | `scripts/factory/contracts.ts` |
 | SAST; learning loop (rejected plans and requested changes become rules or skill notes, via PR); UI live updates | — |
 
 ## Phase 3: scale
@@ -39,7 +38,7 @@ First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`, p
 | Parallel tickets without collisions (`dispatcher.max_concurrency`) | dispatcher |
 | Mutation tests and a coverage threshold on changed code, through each repo's profile | `make mutation` |
 | Nightly regression: the repos' full suites in their own CI; failures become tickets | dispatcher |
-| Metrics + weekly report | `scripts/metrics/README.md` (already written: `metrics.jsonl` with per-model usage, `agents.jsonl`) |
+| Metrics + weekly report | `scripts/metrics/README.md` (already recorded: the `runs` table) |
 | More skill packs | `.claude/skills/` |
 
 ## Phase 4: release

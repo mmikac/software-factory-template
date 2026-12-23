@@ -1,12 +1,12 @@
 # Dispatcher: TODO(Phase 2)
 
-Not built yet. See docs/factory/SPEC.md section 9 and docs/factory/TODO.md.
+Not built yet. Its runtime is an open decision: docs/adr/0009.
 
-A small Node/TypeScript process that polls the tracker API (no LLM) every
-`dispatcher.poll_seconds`, finds actionable tickets, and for each (up to
-`dispatcher.max_concurrency`): sets the lock label, runs `make wt T=<ID>`, runs
-`scripts/factory/pick.sh <ID>` inside the devcontainer, records the run in
-`.factory/runs/`, and removes the lock. Started at login by a launchd plist
-(macOS) / systemd user unit (Linux) via `make factory-start`.
+A loop that, every `dispatcher.poll_seconds`, takes the next eligible tickets (up
+to `dispatcher.max_concurrency`) through their next step. The step itself exists:
+`scripts/factory/workflow.ts` picks the ticket, holds the locks, keeps the budget
+and continues from its checkpoints. What is missing is the loop, its logs and
+shutdown, running inside the devcontainer, and starting at login (launchd on
+macOS, a systemd user unit on Linux) with `make factory-start`.
 
-Until then: run `/pick` or `make pick T=<ID>` by hand.
+Until then: run `make pick` by hand.

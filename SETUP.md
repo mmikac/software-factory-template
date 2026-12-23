@@ -1,6 +1,6 @@
 # SETUP
 
-One-time setup of a factory on your laptop (Phase 1: Linear or Jira, `/pick` by hand). Design: `docs/factory/SPEC.md`.
+One-time setup of a factory on your laptop (Phase 1: Linear or Jira, `make pick` by hand). Design: `docs/factory/SPEC.md`.
 
 A factory is a pure Claude Code setup for **one project**: one Linear or Jira board and all of that project's GitHub repos (docs/adr/0010). It runs no services and is never installed into your repos; each repo's own checks and CI stay as they are. For another project, make another factory from the template.
 
@@ -8,8 +8,10 @@ A factory is a pure Claude Code setup for **one project**: one Linear or Jira bo
 
 ## 1. Prerequisites
 - Git and GNU Make.
-- Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions: the factory's scripts are TypeScript run by Node's type stripping) and Corepack (`corepack enable` gives you the pinned pnpm).
+- Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions: the factory's scripts are TypeScript run by Node, and its state is in Node's built-in SQLite) and Corepack (`corepack enable` gives you the pinned pnpm).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) and the GitHub CLI (`gh`), signed in (`gh auth login`).
+- [graphify](https://github.com/Graphify-Labs/graphify) for the code graph: `pipx install "graphifyy[mcp]==0.9.131"`.
+- An API key for your tracker (section 4.1).
 - Or use the devcontainer (section 6), which has all of these.
 
 Make the factory: on GitHub, **Use this template** (or clone it) into a new repo, for example `acme/shop-factory`, then clone that:
@@ -31,6 +33,7 @@ Asks everything the factory needs, checks it, and only then writes anything. Pre
 | Project name | the folder name, e.g. `shop` |
 | Tracker: `linear` or `jira` | `linear` |
 | Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` + `SHOP` |
+| Your tracker API key (typed hidden; signs in and checks the board right away) | see section 4.1 |
 | Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
 | Compliance beyond OWASP: gdpr, soc2-iso27001, pci-dss, hipaa | `gdpr` |
 | S3-compatible storage provider | `r2` |
@@ -39,7 +42,7 @@ Asks everything the factory needs, checks it, and only then writes anything. Pre
 | Branch prefix for ticket branches | `claude/` |
 | Factory UI port | 4310 |
 
-It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login (reachable, default branch, branch protection, CI), warning where protection or CI is missing. Then it writes, at the factory's root, `project.yaml` (the project, plus a `settings:` block with your answers, layered over the template's defaults in `factory.config.yaml`) and `.mcp.json` (the tracker's MCP server). **Commit both**, so your team shares the factory. It clones the repos into `workspace/` (gitignored). Nothing is written into your repos. Non-interactive: `make init ARGS="--answers answers.json"` (fields: see `Answers` in `scripts/factory/init.ts`).
+It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login (reachable, default branch, branch protection, CI), warning where protection or CI is missing. Then it writes, at the factory's root, `project.yaml` (the project, plus a `settings:` block with your answers, layered over the template's defaults in `factory.config.yaml`) and `.mcp.json` (the agents' code graph server). **Commit both**, so your team shares the factory. The key goes into `.env` (gitignored, readable by you only). It clones the repos into `workspace/` (gitignored). Nothing is written into your repos. Non-interactive: `make init ARGS="--answers answers.json"` (fields: see `Answers` in `scripts/factory/init.ts`; the key comes from `.env` or the environment).
 
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
@@ -47,24 +50,33 @@ A second `make init` is refused. Later:
 - `make project` shows the project.
 
 ### 2.1 Working on the project
-- `make claude` starts Claude Code with this project's tracker connection and graph; `/mcp` to sign in once, then `/pick` or `/pick SHOP-12`.
-- `make pick T=SHOP-12` runs `/pick` headless, within the budget.
+- `make pick T=SHOP-12` takes that ticket through its next step; `make pick` alone takes the next eligible one (approved plans first, then tickets with answered questions, then new ones). Run it again after each of your gates:
+
+| Ticket is in | `make pick` |
+|---|---|
+| Todo, or Needs input with the questions answered | plans it → *Plan review*, or asks questions → *Needs input* |
+| Plan review | waits: move it to *Ready for dev* to approve; or comment what to change and move it to *Todo* |
+| Ready for dev | codes, checks, reviews, opens the PRs, waits for CI → *In review* |
+| In review | fixes what a GitHub review with "Request changes" asks for; notices the merge and cleans up |
+
+- It is safe to stop and run again: it continues where it was.
+- `make claude` starts Claude Code in the factory with the code graph, for your own questions. It has no access to the board.
 - Edits happen only in the factory's files and in ticket worktrees (`workspace/.worktrees/<ID>/<repo>`); the clones in `workspace/<repo>` are read-only. The guard enforces this.
 
 ### 2.2 Repo profiles: `make scan` (once, again when a repo's tooling changes)
-The scout agent reads each repo and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the factory (`profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `/pick` stops at execution until the repos it needs are approved. `make scan R=api,web` scans only those.
+The scout agent reads each repo and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the factory (`profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `make pick` stops at coding until the repos it needs are approved. `make scan R=api,web` scans only those.
 
 ### 2.3 Code graph: `make graph`
-`make graph` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM): `pipx install "graphifyy[mcp]"` first (the devcontainer has it). It goes to `workspace/.graph/graph.json`. Agents query it through the `graph` MCP server before opening files, so they read less code. `/pick` rebuilds it when it is older than 24 hours. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).
+`make graph` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM). It goes to `workspace/.graph/graph.json`. It includes calls between your repos over HTTP and GraphQL (docs/adr/0015). From it the factory builds the short list of files each agent starts from, and agents ask it precise questions through the `graph` MCP server. `make pick` keeps it current: only repos with new commits are indexed again. `make graph ARGS=--all` rebuilds everything. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).
 
 ### 2.4 Questions: the chat in the Factory UI
-When the advisor needs answers before it can plan, `/pick` posts one short note on the ticket (the questions, and that they are answered in the factory) and sets *Needs input*. Open `make ui`: the ticket is under **Needs you**. Answer in the chat; ask the advisor anything about the questions. When everything is clear, press **Resolve…**: the advisor drafts a summary, you edit it and post it, as one comment, on the ticket. Then run `/pick SHOP-12` again and the advisor writes the plan. Teammates who answer in a ticket comment are read too. Each chat message is an advisor run and counts against the ticket's budget.
+When the advisor needs answers before it can plan, `make pick` posts one short note on the ticket (the questions, and that they are answered in the factory) and sets *Needs input*. Open `make ui`: the ticket is under **Needs you**. Answer in the chat; ask the advisor anything about the questions. When everything is clear, press **Resolve…**: the advisor drafts a summary, you edit it and post it, as one comment, on the ticket. Then run `make pick T=SHOP-12` again and the advisor writes the plan. A teammate can also answer in a ticket comment: move the ticket to *Todo* and the advisor reads it. Each chat message is an advisor run and counts against the ticket's budget.
 
 ### 2.5 Other everyday commands
-- `make doctor`: checks Node, git, `claude`, `gh` and its login, graphify, the tracker and graph servers, each repo (reachable, cloned, profile approved) and the graph's age. Run it after setup and whenever something looks off.
+- `make doctor`: checks Node, git, `claude`, `gh` and its login, graphify, the tracker key, the board and its statuses, the graph, and each repo (reachable, cloned, profile approved). Run it after setup and whenever something looks off.
 - `make connect NAME=sentry URL=https://…`: adds another tool's hosted MCP server (HTTPS only, no keys in the URL); sign in with `/mcp`.
-- `make security T=SHOP-12`: secret scan of the ticket's diff (plus gitleaks if installed), new high or critical advisories against the base branch's lockfile, and licenses of added dependencies. `/pick` runs it before the compliance agent; evidence goes to `.factory/evidence/<ID>/`.
-- `make ui`: the Factory UI on `http://localhost:<ui port>`: what needs you, the questions chat, the floor, usage.
+- `make security T=SHOP-12`: secret scan of the ticket's diff (plus gitleaks if installed), new high or critical advisories against the base branch's lockfile, and licenses of added dependencies. `make pick` runs it on every change; evidence goes to `.factory/evidence/<ID>/`.
+- `make ui`: the Factory UI on `http://localhost:<ui port>`: what needs you, the questions chat, the floor, tokens per step. While it runs it copies the state of the board and the PRs every minute (`ui.sync_seconds`); `make sync` does it once.
 - `make skills-update [S=valkey]`: shows what changed upstream in the vendored skills; apply it as a reviewed PR.
 
 ### 2.6 Template updates: `make factory-update`
@@ -92,7 +104,7 @@ Keep a **Backlog**-type status (e.g. `Backlog`): tickets there are in scope for 
 ### 3.2 Labels
 Create three team (or workspace) labels:
 - `claude`: the ticket is eligible for the factory
-- `claude-working`: lock, set while a `/pick` run owns the ticket (remove it by hand if a run crashed)
+- `claude-working`: lock, set while a `make pick` owns the ticket (remove it by hand if a run crashed)
 - `claude-blocked`: the circuit breaker fired; a human must look
 
 ### 3.3 Ticket template
@@ -129,24 +141,22 @@ Good factory tickets are small (one PR per repo), with observable acceptance cri
 - **Labels:** nothing to create; Jira labels are free text. The factory uses `claude`, `claude-working` and `claude-blocked`.
 - **Sprints:** use a Scrum board. Tickets in an open sprint can be coded; tickets with no sprint (backlog) are refined only, while `code_only_in_active_sprint` is true.
 - **Template:** Jira has no built-in description templates; paste the template from 3.3 into new factory tickets (or use your team's template app).
-- **Sign-in:** Atlassian's MCP server (`https://mcp.atlassian.com/v2/mcp?tools=all`); `/mcp` in Claude Code opens the browser sign-in. Your Atlassian admin may need to allow the Atlassian MCP server for the site.
+- **Key:** see 4.1. Jira Cloud only.
 
-## 4. MCP and auth
-### 4.1 Tracker (MCP sign-in)
-The factory's `.mcp.json` (written by `make init`) connects the tracker's hosted MCP server: Linear (`https://mcp.linear.app/mcp`) or Atlassian for Jira (`https://mcp.atlassian.com/v2/mcp?tools=all`). Start Claude Code (`make claude`), run `/mcp` and sign in in the browser. Claude Code keeps the sign-in; everything the factory does in Linear shows up as you.
+## 4. Keys and sign-in
+### 4.1 Tracker API key
+The factory's own code reads and updates tickets through the tracker's API (docs/adr/0013); `make init` asks for the key and saves it in `.env`.
+- **Linear:** *Settings → Security & access → Personal API keys*. Give it read and write, limited to the project's team.
+- **Jira Cloud:** an API token from <https://id.atlassian.com/manage-profile/security/api-tokens>, with the email you sign in with.
 
-For headless runs (`claude -p`, the Phase 2 dispatcher) sign in once interactively in the same environment first; the devcontainer keeps Claude Code's config in a volume, so sign in once inside it.
-
-The tracker tools the factory uses are pinned in `scripts/factory/tracker/tools.json`, recorded from each server's published tool list with its source and date; `make check` fails if `.claude/settings.json`, an agent or `/pick` names a tool that isn't in it, and `/pick` stops before touching a ticket if a tool it needs is missing from your session. If a tracker renames a tool, update `tools.json` (with the new source), `settings.json`, the `tools:` lines in `.claude/agents/*.md` and the table in `.claude/commands/pick.md`, and `make check` tells you what you missed. Three Jira tools (`editJiraIssue`, `getTransitionsForJiraIssue`, `transitionJiraIssue`) are not yet confirmed for Atlassian's v2 server: your first `/pick` on Jira confirms them.
-
-**Optional API key:** `LINEAR_API_KEY` in `.env` (gitignored, never read by agents) lets the Factory UI show the full board. Nothing else needs it.
+Everything the factory does on the board shows up as you. Agents never get the key and have no tracker tools. To change it, edit `.env` and run `make doctor`.
 
 ### 4.2 GitHub CLI
 ```bash
-gh auth login     # HTTPS, with repo scope; the coder pushes branches and opens PRs with gh
+gh auth login     # HTTPS, with repo scope; the factory pushes branches and opens PRs with it
 gh auth status
 ```
-Agents may `gh pr create/view/edit/comment`; `gh pr merge` is denied and blocked by the guard hook.
+In a `make pick`, code pushes the branch and opens the PRs after the checks and the review; the agents are blocked from doing it. `gh pr merge` is denied everywhere.
 
 ## 5. GitHub branch protection (every linked repo, and the factory)
 *Settings → Branches → Add rule* (or a ruleset) for `main`:
@@ -161,26 +171,26 @@ The guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and force-push
 
 ## 6. Sandbox (devcontainer)
 `.devcontainer/` is Anthropic's reference Claude Code devcontainer with its default-deny firewall:
-- allowed: npm, PyPI, GitHub, Anthropic API, Linear API + MCP, VS Code marketplace. Add hosts a project really needs to `.devcontainer/firewall-extra-domains.txt`.
+- allowed: npm, PyPI, GitHub, Anthropic API, the Linear and Jira APIs, VS Code marketplace. With Jira, add your site (`acme.atlassian.net`). Add hosts a project really needs to `.devcontainer/firewall-extra-domains.txt`.
 - Node 24, pnpm (corepack), make, gh, python3/pipx (graphify), Claude Code.
 - **No Docker inside**, and nothing needs it: the factory runs no services.
 - The factory (with its `workspace/` of clones and ticket worktrees) is mounted at its host path, so git worktree paths are the same inside and outside.
 
-Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (headless pick, Phase 2 dispatcher) should run inside it.
+Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (`make pick`, Phase 2 dispatcher) should run inside it.
 
 ## 7. How the safeguards fit together
 | Safeguard | Where |
 |---|---|
-| Stop hook: the checks must pass (exit 2), gives up after `max_fix_rounds` consecutive blocks | `.claude/hooks/stop-check.sh` |
+| The repo checks must pass before a review or a PR | `scripts/factory/workflow.ts`; in your own sessions the Stop hook, `.claude/hooks/stop-check.sh` |
 | PreToolUse guard: no push to `main`, no force-push, no merge, no prod deploy, no edits/rm outside the worktree, no Docker, no `.env`, read-only roles stay read-only | `.claude/hooks/guard.ts` |
-| Permission allowlist: make, git, gh (no merge), pnpm, budget helper, Linear tools; everything else asks | `.claude/settings.json` |
+| Permission allowlist: make, git, gh (no merge), pnpm, graph; everything else asks | `.claude/settings.json` |
 | Sandbox: firewall allowlist, no Docker | `.devcontainer/` |
-| Agent and model usage logged for the Factory UI (never blocks) | `.claude/hooks/agent-log.ts`, `scripts/factory/budget.ts` |
-| Budget + circuit breaker per ticket (turns, tokens, fix rounds) | `scripts/factory/budget.ts`, headless pick, `/pick` |
+| Agents hold no tracker key and can't push or open PRs in a `make pick` | `scripts/factory/claude.ts`, `.claude/hooks/guard.ts` |
+| Budget + circuit breaker per ticket (turns, tokens, fix rounds) | `scripts/factory/budget.ts`, checked around every agent run |
 | A worktree per ticket on its own branch | `make wt`, `scripts/worktree/` |
 | Hook self-tests | `make test` (inside `make check`) |
 
-Unblocking a ticket after the breaker fired: fix or clarify the ticket, remove `claude-blocked`, then `make budget-reset T=<ID>` (agents can't run this).
+Unblocking a ticket after the breaker fired: fix or clarify the ticket, run `make budget-reset T=<ID>` (agents can't), remove `claude-blocked`, and move the ticket to Todo (new plan) or Ready for dev (same plan).
 
 ## 8. First-run checklist
 - [ ] `make install && make init && make check` is green
@@ -188,7 +198,6 @@ Unblocking a ticket after the breaker fired: fix or clarify the ticket, remove `
 - [ ] `make scan` profiles reviewed, approved and merged; `make graph` built
 - [ ] `make doctor` shows no FAIL
 - [ ] Board statuses, labels and the ticket template exist (section 3)
-- [ ] `make claude`; `/mcp` shows the tracker connected; `gh auth status` OK
 - [ ] Branch protection on `main` (section 5)
 - [ ] `make wt T=ENG-1 && make wt-clean T=ENG-1` works (use your team key)
 - [ ] Phase 1 is done when, with two linked repos, one real ticket goes Todo → Needs input (answered in the UI chat, summary on the ticket) → Plan review → Ready for dev → linked PRs with green CI → merged, tests written first and checks enforced by the hook (spec section 20). Do it once on Linear or Jira, whichever you use.

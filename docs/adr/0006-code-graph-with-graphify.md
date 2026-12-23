@@ -1,6 +1,6 @@
 # 0006. One code graph per project with graphify, over MCP
 
-- Status: Accepted
+- Status: Accepted; freshness, links between repos and how agents use it changed by 0015
 - Date: 2026-12-21
 - Deciders: project owner
 
