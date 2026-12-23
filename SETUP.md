@@ -137,7 +137,9 @@ All acceptance criteria are covered by tests, the PRs' CI is green, and the PRs 
 Good factory tickets are small (one PR per repo), with observable acceptance criteria.
 
 ### 3.4 Jira
-- **Statuses:** add the same statuses to the project's workflow (names as in `statuses`, or map yours with `settings: { statuses: … }` in `project.yaml`). The factory moves tickets with **transitions**, so the workflow must allow: Todo → Needs input; Needs input → Plan review; Plan review → Needs input; Ready for dev → In progress; In progress → Needs input / In review; In review → Done. The simplest is to let every status transition to every other ("All" transitions).
+- **Statuses:** add the same statuses to the project's workflow (names as in `statuses`, or map yours with `settings: { statuses: … }` in `project.yaml`). The factory moves tickets with **transitions**, so the workflow must allow them. The simplest is to let every status be reached from any other ("Allow all statuses to transition to this one"). Otherwise it needs:
+  - the factory: Todo → Needs input / Plan review; Needs input → Plan review; Ready for dev → Plan review / In progress; In progress → Needs input / In review; In review → In progress / Needs input;
+  - you: Needs input → Todo / Ready for dev; Plan review → Todo / Ready for dev; In review → Done.
 - **Labels:** nothing to create; Jira labels are free text. The factory uses `claude`, `claude-working` and `claude-blocked`.
 - **Sprints:** use a Scrum board. Tickets in an open sprint can be coded; tickets with no sprint (backlog) are refined only, while `code_only_in_active_sprint` is true.
 - **Template:** Jira has no built-in description templates; paste the template from 3.3 into new factory tickets (or use your team's template app).
@@ -147,7 +149,7 @@ Good factory tickets are small (one PR per repo), with observable acceptance cri
 ### 4.1 Tracker API key
 The factory's own code reads and updates tickets through the tracker's API (docs/adr/0013); `make init` asks for the key and saves it in `.env`.
 - **Linear:** *Settings → Security & access → Personal API keys*. Give it read and write, limited to the project's team.
-- **Jira Cloud:** an API token from <https://id.atlassian.com/manage-profile/security/api-tokens>, with the email you sign in with.
+- **Jira Cloud:** an API token from <https://id.atlassian.com/manage-profile/security/api-tokens>, with the email you sign in with. Use **Create API token**, not the one *with scopes*: a scoped token works only through Atlassian's gateway, which also needs `cloud_id` under `board:` in `project.yaml`.
 
 Everything the factory does on the board shows up as you. Agents never get the key and have no tracker tools. To change it, edit `.env` and run `make doctor`.
 
