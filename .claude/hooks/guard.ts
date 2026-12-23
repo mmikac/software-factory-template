@@ -15,7 +15,7 @@
 //   - Edit/Write outside the factory, and in workspace/ outside a ticket's worktree
 //     (the clones are read-only), and reading .env files
 // And, when Claude Code reports which subagent is calling (agent_type), keeps
-// the read-only roles (triage, advisor, reviewer, compliance, scout) to read-only shell commands.
+// the read-only roles (advisor, reviewer, compliance, scout) to read-only shell commands.
 //
 // Exit 2 + stderr = block (the message goes back to Claude). Exit 0 = no opinion,
 // the normal permission rules in .claude/settings.json then apply.
@@ -47,7 +47,10 @@ interface BashContext {
   env: NodeJS.ProcessEnv;
 }
 
-const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['triage', 'advisor', 'reviewer', 'compliance', 'scout']);
+const READ_ONLY_AGENTS: ReadonlySet<string> = new Set(['advisor', 'reviewer', 'compliance', 'scout']);
+/** Set by scripts/factory/claude.ts: a run the workflow started. The workflow pushes and opens PRs itself. */
+const WORKFLOW_RUN = 'FACTORY_RUN';
+const STATE = /\.factory\/(factory\.db|stop-hook)/;
 const PROTECTED_BRANCHES: readonly string[] = ['main', 'master'];
 const BUDGET_SCRIPT = /budget\.ts$/;
 
@@ -197,6 +200,7 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
     const [cmd] = words;
     if (cmd === 'git') {
       const { sub, args, cwd: gitCwd } = gitSubcommand(words);
+      if (sub === 'push' && env[WORKFLOW_RUN]) block('the factory pushes the branch itself, after the checks and the review. Just commit.');
       if (sub === 'push') checkGitPush(args, gitCwd ? path.resolve(cwd, gitCwd) : cwd);
       if (sub === 'worktree' && args[0] === 'remove') block('use make wt-clean T=<ID> to remove worktrees.');
       if (sub === 'clean' && args.some((a) => /x/.test(a) && a.startsWith('-'))) {
@@ -208,6 +212,7 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
       if (words[1] === 'pr' && words[2] === 'merge') block('agents never merge PRs. A human merges.');
       if (words[1] === 'api' && words.some((w) => /\/merge(\b|$)/.test(w))) block('agents never merge PRs. A human merges.');
       if (words[1] === 'repo' && ['delete', 'archive', 'rename'].includes(words[2])) block(`gh repo ${words[2]} is not allowed.`);
+      if (env[WORKFLOW_RUN] && !['view', 'list', 'diff', 'checks', 'status'].includes(words[2])) block('the factory opens and updates PRs itself. Just commit.');
       if (readOnlyAgent && !['view', 'list', 'diff', 'checks', 'status'].includes(words[2])) {
         block(`the ${agentType} agent is read-only; gh ${words.slice(1, 3).join(' ')} is not allowed.`);
       }
@@ -233,13 +238,14 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
         block('find with -delete/-exec is not allowed for read-only agents.');
       }
     }
-    if (words.some((w) => /(with-env|claude|pick|scan)\.sh$/.test(w)) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
+    const readsOnly = ['cat', 'grep', 'rg', 'head', 'tail', 'wc', 'ls', 'git'].includes(cmd);
+    if (words.some((w) => /(claude|scan)\.sh$/.test(w) || (!readsOnly && /factory\/workflow\.ts$/.test(w))) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
       block('starting Claude (make claude / make pick / make scan and their scripts) is for humans: a session must not start sessions.');
     }
     const runsBudgetScript = cmd === 'node' && BUDGET_SCRIPT.test(words[1] ?? '');
     if (runsBudgetScript && words[2] === 'reset') block("only a human resets a ticket's budget / circuit breaker.");
-    if (words.some((w) => /\.factory\/(budget|stop-hook)\b/.test(w)) && !runsBudgetScript) {
-      if (!['cat', 'ls', 'head', 'tail', 'jq'].includes(cmd)) block('budget and circuit-breaker state is managed only by scripts/factory/budget.ts.');
+    if (words.some((w) => STATE.test(w)) && !['cat', 'ls', 'head', 'tail', 'jq'].includes(cmd)) {
+      block('budgets, the circuit breaker and the other factory state are managed only by its own scripts.');
     }
     if (/^(curl|wget)$/.test(cmd) && words.some((w) => /\.env\b/.test(w))) block('sending .env files anywhere is not allowed.');
     if (['cat', 'head', 'tail', 'less', 'more', 'source', '.', 'cp', 'grep'].includes(cmd) && words.slice(1).some(isSecretEnvFile)) {
@@ -268,8 +274,8 @@ export function evaluate(input: HookInput, env: NodeJS.ProcessEnv = process.env)
     const why = notWritable(target, root, env);
     if (why) block(`edit the factory or a ticket's worktree only: ${why}`);
     if (isSecretEnvFile(target)) block('.env files are never written by agents.');
-    if (/[\\/]\.factory[\\/](budget|stop-hook)[\\/]/.test(target)) {
-      block('budget and circuit-breaker state is managed only by scripts/factory/budget.ts.');
+    if (STATE.test(target.split(path.sep).join('/'))) {
+      block('budgets, the circuit breaker and the other factory state are managed only by its own scripts.');
     }
     if (target.startsWith(path.join(root, '.git') + path.sep)) block('editing .git internals is not allowed.');
   } else if (tool === 'Read') {

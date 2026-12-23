@@ -11,7 +11,7 @@
 //   licenses      every dependency the change adds to a package.json, via `npm view`,
 //                 against security.licenses in factory.config.yaml
 // Exit 1 if anything blocks. Evidence: .factory/evidence/<TICKET>/security.{json,md};
-// /pick puts the markdown in each PR's Compliance section.
+// workflow.ts puts the markdown in each PR's Compliance section.
 // Nothing here runs the repo's code; audits read the lockfile only.
 
 import { spawnSync } from 'node:child_process';
@@ -314,7 +314,7 @@ export function securityCheck(hub: string, ticket: string, exec: Exec = realExec
   return { ticket: T, at: new Date().toISOString(), blocked: repos.some((r) => r.findings.some((f) => f.severity === 'block')), repos };
 }
 
-/** The markdown /pick puts in the PR's Compliance section. */
+/** The markdown the workflow puts in the PR's Compliance section. */
 export function toMarkdown(r: SecurityReport): string {
   const lines = [`**Security checks** (${r.at.slice(0, 16).replace('T', ' ')} UTC): ${r.blocked ? 'BLOCKED' : 'pass'}`];
   if (!r.repos.length) lines.push('', 'No repo of this ticket has changes.');
@@ -326,6 +326,15 @@ export function toMarkdown(r: SecurityReport): string {
   return lines.join('\n') + '\n';
 }
 
+/** Saves the report as evidence for the PR and the audit trail. Returns its folder. */
+export function saveEvidence(hub: string, r: SecurityReport): string {
+  const dir = path.join(hub, '.factory', 'evidence', r.ticket);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'security.json'), JSON.stringify(r, null, 2) + '\n');
+  writeFileSync(path.join(dir, 'security.md'), toMarkdown(r));
+  return dir;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const [ticket] = process.argv.slice(2);
@@ -335,10 +344,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   try {
     const r = securityCheck(hub, ticket);
-    const dir = path.join(hub, '.factory', 'evidence', r.ticket);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, 'security.json'), JSON.stringify(r, null, 2) + '\n');
-    writeFileSync(path.join(dir, 'security.md'), toMarkdown(r));
+    const dir = saveEvidence(hub, r);
     process.stdout.write(toMarkdown(r));
     console.log(`\nEvidence: ${path.relative(hub, dir)}/security.{json,md}`);
     if (r.blocked) process.exit(1);

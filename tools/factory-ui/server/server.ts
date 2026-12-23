@@ -15,12 +15,14 @@
 // rebinding); a POST needs this server's Origin, a JSON body under 32 KB and the
 // request token from the page in x-factory-token (no cross-site requests); strict CSP.
 
+import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
+import { hasProject } from '../../../scripts/factory/project.ts';
 import { ChatError, ChatService } from './chat.ts';
 import { collect } from './data.ts';
 
@@ -131,4 +133,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   createServer((req, res) => void h(req, res)).listen(port, '127.0.0.1', () => {
     console.log(`Factory UI: http://localhost:${port}  (Ctrl-C to stop)`);
   });
+  if (hasProject(hub)) {
+    // In its own process, so a slow tracker or gh never holds up the page.
+    const every = Math.max(15, Number(getPath(loadConfig(hub), 'ui.sync_seconds') ?? 60)) * 1000;
+    const again = (): void => void setTimeout(syncOnce, every);
+    const syncOnce = (): void => {
+      const child = spawn(process.execPath, [path.join(hub, 'scripts', 'factory', 'sync.ts')], { cwd: hub, stdio: 'ignore' });
+      child.once('error', again);
+      child.once('exit', again);
+    };
+    syncOnce();
+  }
 }

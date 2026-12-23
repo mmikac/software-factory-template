@@ -11,14 +11,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mcpFile } from './paths.ts';
 
-const RESERVED = ['linear', 'atlassian', 'graph'];
+const RESERVED = ['graph'];
 const SECRETISH = /[?&](?:api[_-]?key|key|token|secret|password|access[_-]?token)=|\/\/[^/@\s]+:[^/@\s]+@/i;
 
 export function connect(hub: string, name: string, url: string): string {
   const file = mcpFile(hub);
   if (!existsSync(file)) throw new Error('this factory has no .mcp.json yet. Run: make init');
   if (!/^[a-z][a-z0-9-]{1,39}$/.test(name)) throw new Error(`name: lowercase letters, digits and dashes, e.g. sentry (got '${name}')`);
-  if (RESERVED.includes(name)) throw new Error(`'${name}' is managed by the factory (make init, make graph)`);
+  if (RESERVED.includes(name)) throw new Error(`'${name}' is managed by the factory (make graph)`);
   let u: URL;
   try {
     u = new URL(url);

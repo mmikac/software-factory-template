@@ -1,52 +1,137 @@
-// TODO(Phase 2): tracker adapter used by the dispatcher (docs/factory/SPEC.md section 5.1).
-// Agents don't use this: they talk to the tracker through its MCP server.
-// Linear and Jira adapters: Phase 2 (agents use either tracker's MCP server from Phase 1).
+// What the factory needs from a tracker (docs/adr/0013). Linear and Jira implement it by
+// calling their APIs directly: no model, no tokens. Only the factory's code uses it;
+// agents get ticket text in their prompt and have no tracker access.
 
-export type FactoryStatus =
-  | 'todo'
-  | 'needs_input'
-  | 'plan_review'
-  | 'ready_for_dev'
-  | 'in_progress'
-  | 'in_review'
-  | 'done'
-  | 'released';
+export const STATUSES = ['todo', 'needs_input', 'plan_review', 'ready_for_dev', 'in_progress', 'in_review', 'done', 'released'] as const;
+export type FactoryStatus = (typeof STATUSES)[number];
 
 export interface Ticket {
   id: string;
   title: string;
-  status: FactoryStatus;
+  url: string;
+  /** The factory status its board status maps to; undefined for any other board status. */
+  status?: FactoryStatus;
+  statusName: string;
   labels: string[];
-  inActiveSprint: boolean;
+  /** In the active cycle / open sprint, in the backlog, or planned elsewhere. */
+  scope: 'active' | 'backlog' | 'other';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface TicketComment {
   author: string;
-  isAgent: boolean;
   body: string;
   createdAt: string;
 }
 
-export interface TicketDetail extends Ticket {
+/** A parent, sub-ticket or linked ticket, so agents see what this one belongs to. */
+export interface RelatedTicket {
+  id: string;
+  relation: string;
+  title: string;
+  statusName: string;
   description: string;
-  comments: TicketComment[];
-  subTickets: Ticket[];
 }
 
-export interface NewTicket {
+export interface TicketDetail extends Ticket {
+  /** Markdown. */
+  description: string;
+  /** Oldest first. */
+  comments: TicketComment[];
+  related: RelatedTicket[];
+}
+
+export interface SubTicket {
   title: string;
   description: string;
-  parentId?: string;
-  labels?: string[];
 }
 
+/** Sections of the description that the factory owns, in the order they are written. */
+export const PLAN_SECTIONS = ['Plan', 'Compliance', 'Test cases'] as const;
+export type PlanSections = Record<(typeof PLAN_SECTIONS)[number], string>;
+
 export interface TrackerAdapter {
-  listEligible(): Promise<Ticket[]>; // label + scope + actionable status
-  getTicket(id: string): Promise<TicketDetail>; // description, comments, sub-tasks
+  /** Signs in and compares the board with the configured statuses. Throws when it can't sign in. */
+  check(): Promise<{ user: string; missingStatuses: string[] }>;
+  /** Tickets with the factory's label, assigned to the key's owner. Most urgent first, then oldest. */
+  listTickets(): Promise<Ticket[]>;
+  getTicket(id: string): Promise<TicketDetail>;
   comment(id: string, body: string): Promise<void>;
   setStatus(id: string, status: FactoryStatus): Promise<void>;
-  writePlan(id: string, plan: string): Promise<void>; // plan section of the description
+  /** Replaces the plan sections; everything the author wrote stays as it is. */
+  writePlan(id: string, sections: PlanSections): Promise<void>;
   addLabel(id: string, label: string): Promise<void>;
   removeLabel(id: string, label: string): Promise<void>;
-  createTicket(input: NewTicket): Promise<string>; // sub-tickets, failures
+  /** Creates a sub-ticket with the factory's label, assigned to the key's owner. Returns its id. */
+  createSubTicket(parentId: string, input: SubTicket): Promise<string>;
+}
+
+export interface BoardConfig {
+  board: Record<string, string>;
+  label: string;
+  statuses: Record<FactoryStatus, string>;
+}
+
+export function statusOf(name: string, statuses: Record<FactoryStatus, string>): FactoryStatus | undefined {
+  return STATUSES.find((s) => statuses[s]?.toLowerCase() === name.toLowerCase());
+}
+
+// ---- Markdown sections ---------------------------------------------------------------
+
+interface Heading {
+  line: number;
+  level: number;
+  name: string;
+}
+
+function headings(lines: string[]): Heading[] {
+  const out: Heading[] = [];
+  let fence = false;
+  lines.forEach((l, line) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = fence ? null : /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (m) out.push({ line, level: m[1].length, name: m[2].replace(/[*_:]/g, '').trim().toLowerCase() });
+  });
+  return out;
+}
+
+function range(lines: string[], name: string): [number, number] | undefined {
+  const all = headings(lines);
+  const at = all.find((h) => h.level <= 2 && h.name === name.toLowerCase());
+  if (!at) return undefined;
+  return [at.line, all.find((h) => h.line > at.line && h.level <= 2)?.line ?? lines.length];
+}
+
+/** The body of a section (`# Name` or `## Name`), up to the next heading of level 1 or 2; '' if there is none. */
+export function section(markdown: string, name: string): string {
+  const lines = markdown.split('\n');
+  const r = range(lines, name);
+  return r ? lines.slice(r[0] + 1, r[1]).join('\n').trim() : '';
+}
+
+/** Headings inside a factory section go below level 2, so they can't end it early. */
+export function nestHeadings(markdown: string): string {
+  let fence = false;
+  return markdown
+    .split('\n')
+    .map((l) => {
+      if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+      return fence ? l : l.replace(/^#{1,2}(?=\s)/, '###');
+    })
+    .join('\n')
+    .trim();
+}
+
+export function planMarkdown(sections: PlanSections): string {
+  return PLAN_SECTIONS.map((n) => `## ${n}\n\n${nestHeadings(sections[n])}`).join('\n\n');
+}
+
+export function replacePlan(description: string, sections: PlanSections): string {
+  const lines = description.split('\n');
+  for (const n of PLAN_SECTIONS) {
+    for (let r = range(lines, n); r; r = range(lines, n)) lines.splice(r[0], r[1] - r[0]);
+  }
+  const kept = lines.join('\n').trim();
+  return `${kept ? `${kept}\n\n` : ''}${planMarkdown(sections)}\n`;
 }

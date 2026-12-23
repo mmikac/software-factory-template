@@ -4,18 +4,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { commentBody, openNote, openThread, parseQuestions, postPrompt, readThread, threadFile, validateMessage, validateSummary } from './chat.ts';
+import { commentBody, chatPrompt, listThreads, openNote, openThread, readThread, validateMessage, validateSummary, writeThread } from './chat.ts';
 
 function factory(): string {
   const f = mkdtempSync(path.join(tmpdir(), 'chat-'));
   writeFileSync(path.join(f, 'project.yaml'), 'name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos: []\n');
   return f;
 }
-
-test('parseQuestions reads numbered and bulleted lines, joining wrapped lines', () => {
-  const qs = parseQuestions('Questions from the advisor\n\n1. Should deleted notes be kept?\n   Default: 30 days.\n2) Who may export?\n- Is the email personal data?\n');
-  assert.deepEqual(qs, ['Should deleted notes be kept? Default: 30 days.', 'Who may export?', 'Is the email personal data?']);
-});
 
 test('openThread starts a thread for a ticket on this board; a second open adds questions', () => {
   const f = factory();
@@ -31,7 +26,7 @@ test('openThread starts a thread for a ticket on this board; a second open adds 
 test('openThread refuses tickets of other boards, bad ids and no questions; drops unsafe URLs', () => {
   const f = factory();
   assert.throws(() => openThread(f, 'OPS-1', ['q']), /not on this project's board/);
-  assert.throws(() => threadFile(f, '../../etc/passwd'), /not a ticket id/);
+  assert.throws(() => readThread(f, '../../etc/passwd'), /not a ticket id/);
   assert.throws(() => openThread(f, 'SHOP-1', []), /at least one/);
   assert.equal(openThread(f, 'SHOP-2', ['q'], { url: 'javascript:alert(1)' }).url, undefined);
 });
@@ -44,9 +39,20 @@ test('the ticket only gets a short note and the summary, never the conversation'
   assert.match(note, /answered in the factory's chat/);
   const body = commentBody(t, '**Factory: questions resolved**\n\n### Answers\n1. Keep → 30 days');
   assert.ok(body.includes(t.marker), 'the marker lets the factory find the comment again');
-  const prompt = postPrompt('jira', { site: 'acme.atlassian.net' }, t, body);
-  assert.match(prompt, /exactly as written/);
-  assert.match(prompt, /acme\.atlassian\.net/);
+});
+
+test('the ticket and code background is only sent with the first message', () => {
+  const f = factory();
+  const t = openThread(f, 'SHOP-4', ['q']);
+  assert.match(chatPrompt(t, 'hi', 'THE TICKET'), /THE TICKET[\s\S]*hi/);
+  assert.doesNotMatch(chatPrompt({ ...t, started: true }, 'hi', 'THE TICKET'), /THE TICKET/);
+});
+
+test('listThreads leaves out finished ones', () => {
+  const f = factory();
+  writeThread(f, { ...openThread(f, 'SHOP-5', ['q']), status: 'done' });
+  openThread(f, 'SHOP-6', ['q']);
+  assert.deepEqual(listThreads(f).map((t) => t.ticket), ['SHOP-6']);
 });
 
 test('messages and summaries are bounded and never empty', () => {

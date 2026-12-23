@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createStore } from '../../../scripts/factory/budget.ts';
+import type { Step } from '../../../scripts/factory/events.ts';
+import { lock, openStore } from '../../../scripts/factory/store.ts';
+import { noteSync } from '../../../scripts/factory/sync.ts';
 import { collect, STAGES } from './data.ts';
 import { handler } from './server.ts';
 
@@ -17,11 +21,6 @@ const NOW = new Date('2026-03-10T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
 let hub = '';
 let prevWs: string | undefined;
-
-function lines(file: string, rows: unknown[]): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-}
 
 before(() => {
   hub = mkdtempSync(path.join(tmpdir(), 'ui-hub-'));
@@ -33,26 +32,28 @@ before(() => {
     'name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos:\n  - { name: api, owner: acme, repo: shop-api, url: https://github.com/acme/shop-api.git, role: api }\n',
   );
   const f = path.join(hub, '.factory');
-  lines(path.join(f, 'events.jsonl'), [
-    { at: hoursAgo(5), ticket: 'SHOP-1', step: 'triage', title: 'Notes <b>bold</b>', url: 'https://linear.app/a/SHOP-1' },
-    { at: hoursAgo(1), ticket: 'SHOP-1', step: 'code' },
-    { at: hoursAgo(2), ticket: 'SHOP-2', step: 'plan-review', url: 'javascript:alert(1)' },
-    { at: hoursAgo(80), ticket: 'SHOP-3', step: 'review' },
-    { at: hoursAgo(3), ticket: 'SHOP-4', step: 'pr', prs: { api: 'https://github.com/acme/shop-api/pull/9' } },
-    { at: hoursAgo(1), ticket: 'SHOP-4', step: 'in-review' },
-    { at: hoursAgo(1), ticket: 'OPS-1', step: 'code' },
-  ]);
-  lines(path.join(f, 'metrics.jsonl'), [
-    { ticket: 'SHOP-1', at: hoursAgo(1), step: 'pick', tokens: 300, costUsd: 1.25, models: { 'claude-sonnet': { input: 200, output: 50, cacheWrite: 10, cacheRead: 900, costUsd: 1 }, 'claude-haiku': { input: 30, output: 10, cacheWrite: 0, cacheRead: 0, costUsd: 0.25 } } },
-    { ticket: 'OPS-1', at: hoursAgo(1), step: 'pick', tokens: 999, costUsd: 9, models: { x: { input: 999, output: 0, cacheWrite: 0, cacheRead: 0, costUsd: 9 } } },
-  ]);
-  lines(path.join(f, 'agents.jsonl'), [
-    { at: hoursAgo(2), event: 'SubagentStart', agent_type: 'coder', agent_id: 'a', ticket: 'SHOP-1' },
-    { at: hoursAgo(1.5), event: 'SubagentStop', agent_type: 'coder', agent_id: 'a', ticket: 'SHOP-1' },
-    { at: hoursAgo(1), event: 'SubagentStart', agent_type: 'coder', agent_id: 'b', ticket: 'OPS-1' },
-  ]);
-  mkdirSync(path.join(f, 'budget'), { recursive: true });
-  writeFileSync(path.join(f, 'budget', 'SHOP-3.json'), JSON.stringify({ ticket: 'SHOP-3', fixRounds: 3, tokens: 900, turns: 1, runs: [], blocked: true, blockedReason: 'fix rounds exhausted' }));
+  const db = openStore(hub);
+  const event = (h: number, ticket: string, step: Step, more: { title?: string; url?: string } = {}) => db.prepare('INSERT INTO events (at, ticket, step, title, url) VALUES (?, ?, ?, ?, ?)').run(hoursAgo(h), ticket, step, more.title ?? null, more.url ?? null);
+  event(5, 'SHOP-1', 'triage', { title: 'Notes <b>bold</b>', url: 'https://linear.app/a/SHOP-1' });
+  event(1, 'SHOP-1', 'code');
+  event(2, 'SHOP-2', 'plan-review', { url: 'javascript:alert(1)' });
+  event(80, 'SHOP-3', 'review');
+  event(1, 'SHOP-4', 'in-review');
+  event(3, 'SHOP-5', 'plan-review');
+  event(3, 'SHOP-6', 'code');
+  event(1, 'OPS-1', 'code');
+  lock(hub, 'SHOP-1');
+  const board = db.prepare('INSERT INTO tickets (id, title, url, status, status_name, scope, labels, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  board.run('SHOP-5', 'Approved', 'https://linear.app/a/SHOP-5', 'ready_for_dev', 'Ready for dev', 'active', '[]', hoursAgo(1), hoursAgo(0));
+  board.run('SHOP-7', 'New one', 'https://linear.app/a/SHOP-7', 'todo', 'Todo', 'active', '[]', hoursAgo(1), hoursAgo(0));
+  db.prepare('INSERT INTO prs (ticket, repo, url, state, checks, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('SHOP-4', 'api', 'https://github.com/acme/shop-api/pull/9', 'open', 'passed', hoursAgo(1));
+  noteSync(hub, '', NOW);
+  const none = { fixRounds: 0, tokens: 300, turns: 1, runs: [], blocked: false, blockedReason: null };
+  const model = (input: number, output: number, cacheWrite: number, cacheRead: number, costUsd: number) => ({ input, output, cacheWrite, cacheRead, costUsd });
+  const store = createStore(hub);
+  store.write('SHOP-1', { ticket: 'SHOP-1', ...none }, { at: hoursAgo(1), step: 'code', tokens: 300, costUsd: 1.25, durationMs: 30 * 60_000, models: { 'claude-sonnet': model(200, 50, 10, 900, 1), 'claude-haiku': model(30, 10, 0, 0, 0.25) } });
+  store.write('OPS-1', { ticket: 'OPS-1', ...none }, { at: hoursAgo(1), step: 'code', tokens: 999, costUsd: 9, models: { x: model(999, 0, 0, 0, 9) } });
+  store.write('SHOP-3', { ticket: 'SHOP-3', ...none, fixRounds: 3, blocked: true, blockedReason: 'fix rounds exhausted' }, { at: hoursAgo(80), step: 'fix-round', reason: 'lint' });
   mkdirSync(path.join(f, 'evidence', 'SHOP-4'), { recursive: true });
   writeFileSync(path.join(f, 'evidence', 'SHOP-4', 'security.md'), '**Security checks**: pass\n');
 });
@@ -66,23 +67,27 @@ test('collect places each ticket of this board on the floor by its latest step',
   const s = collect(hub, NOW);
   assert.deepEqual(s.project, { name: 'shop', tracker: 'linear', board: 'Linear SHOP', repos: [{ name: 'api', url: 'https://github.com/acme/shop-api', role: 'api' }] });
   const t = Object.fromEntries(s.tickets.map((x) => [x.id, x]));
-  assert.deepEqual(Object.keys(t).sort(), ['SHOP-1', 'SHOP-2', 'SHOP-3', 'SHOP-4']);
+  assert.deepEqual(Object.keys(t).sort(), ['SHOP-1', 'SHOP-2', 'SHOP-3', 'SHOP-4', 'SHOP-5', 'SHOP-6', 'SHOP-7']);
   assert.deepEqual([t['SHOP-1'].stage, t['SHOP-1'].state, t['SHOP-1'].title], ['build', 'working', 'Notes <b>bold</b>']);
   assert.deepEqual([t['SHOP-2'].stage, t['SHOP-2'].state, t['SHOP-2'].url], ['approve', 'waiting', null]);
   assert.deepEqual([t['SHOP-3'].state, t['SHOP-3'].stale, t['SHOP-3'].budget.reason], ['blocked', true, 'fix rounds exhausted']);
-  assert.deepEqual([t['SHOP-4'].stage, t['SHOP-4'].repos], ['merge', [{ name: 'api', branch: null, pr: 'https://github.com/acme/shop-api/pull/9' }]]);
+  assert.deepEqual([t['SHOP-4'].stage, t['SHOP-4'].repos], ['merge', [{ name: 'api', branch: null, pr: 'https://github.com/acme/shop-api/pull/9', prState: 'open', checks: 'passed' }]]);
+  assert.deepEqual([t['SHOP-5'].stage, t['SHOP-5'].state], ['build', 'queued'], 'approved on the board since');
+  assert.deepEqual([t['SHOP-6'].stage, t['SHOP-6'].state], ['build', 'stopped'], 'no live run holds its lock');
+  assert.deepEqual([t['SHOP-7'].stage, t['SHOP-7'].state, t['SHOP-7'].title], ['intake', 'queued', 'New one']);
+  assert.deepEqual(s.sync, { at: NOW.toISOString(), error: null });
   assert.equal(t['SHOP-4'].evidence.security, '**Security checks**: pass\n');
   const stage = Object.fromEntries(s.stages.map((x) => [x.id, x]));
   assert.deepEqual(s.stages.map((x) => x.id), STAGES.map((x) => x.id));
-  assert.deepEqual([stage.build.count, stage.build.active, stage.quality.count, stage.quality.failed, stage.approve.count], [1, true, 0, true, 1]);
+  assert.deepEqual([stage.build.count, stage.build.active, stage.quality.count, stage.quality.failed, stage.approve.count], [3, true, 0, true, 1]);
   assert.deepEqual(s.attention, { waiting: ['SHOP-4', 'SHOP-2'], failed: ['SHOP-3'], stale: [] });
 });
 
 test("collect sums usage for this board's tickets only", () => {
   const u = collect(hub, NOW).usage;
-  assert.deepEqual(u.totals, { runs: 1, input: 230, output: 60, cacheRead: 900, cacheWrite: 10, costUsd: 1.25, firstPassRate: 0 });
+  assert.deepEqual(u.totals, { runs: 1, input: 230, output: 60, cacheRead: 900, cacheWrite: 10, costUsd: 1.25, firstPassRate: 100 });
   assert.deepEqual(u.byModel.map((m) => m.model), ['claude-sonnet', 'claude-haiku']);
-  assert.deepEqual(u.byAgent, [{ agent: 'coder', runs: 1, minutes: 30 }]);
+  assert.deepEqual(u.byStep, [{ step: 'code', runs: 1, minutes: 30, tokens: 300, costUsd: 1.25 }]);
   assert.equal(u.byDay.length, 14);
   assert.equal(u.byDay[13].day, '2026-03-10');
   assert.deepEqual(u.byDay[13], { day: '2026-03-10', input: 230, output: 60, costUsd: 1.25 });

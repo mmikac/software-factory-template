@@ -1,39 +1,80 @@
 #!/usr/bin/env node
 // The project's code graph (spec section 15): one graph over all the project's repos.
 //
-//   node scripts/factory/graph.ts build          (make graph)
-//   node scripts/factory/graph.ts ensure [hours]  rebuild if missing or older than [24] hours
+//   node scripts/factory/graph.ts build    (make graph) rebuild everything
+//   node scripts/factory/graph.ts ensure   fetch the repos; rebuild only what changed
 //
-// Uses graphify (pipx install "graphifyy[mcp]"): `graphify update <clone> --no-cluster`
-// indexes each clone with tree-sitter (offline, no LLM), then `graphify merge-graphs`
-// joins them into workspace/.graph/graph.json with every node tagged by its repo.
-// Agents query it through the `graph` MCP server in .mcp.json (graphify-mcp).
-// graphify writes graphify-out/ inside each clone; it is kept out of git through
-// the clone's .git/info/exclude, so nothing shows up in the repos.
+// graphify (pipx install "graphifyy[mcp]") indexes each repo with tree-sitter (offline, no
+// LLM) and merges them. contracts.ts then adds the calls that cross repos over HTTP and
+// GraphQL. Two graphs come out of it, in workspace/.graph/:
+//   graph.json   the default branches; `ensure` re-indexes a repo when its commit changed
+//   <ID>.json    a ticket's own code: its worktrees over the clones, so review sees the change
+// Agents query them through the `graph` MCP server; the factory's code reads them directly to
+// build each agent's context (context.ts). Paths are `<repo>/<path>`.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mcpFile, workspaceRoot } from './paths.ts';
+import { contractLinks, scanContracts } from './contracts.ts';
+import { mcpFile, workspaceRoot, worktreesRoot } from './paths.ts';
 import { readProject } from './project.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
 const realExec: Exec = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
   return { status: r.error ? null : r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 };
 
+/** The parts of graphify's graph.json that the factory reads. */
+export interface GraphNode {
+  id: string;
+  label: string;
+  repo?: string;
+  source_file?: string;
+  /** `L<line>`. */
+  source_location?: string;
+}
+export interface GraphLink {
+  source: string;
+  target: string;
+  relation: string;
+  context?: string;
+  confidence?: string;
+  source_file?: string;
+  source_location?: string;
+}
+export interface Graph {
+  nodes: GraphNode[];
+  links: GraphLink[];
+}
+
 export const GRAPH_SERVER = { type: 'stdio', command: 'graphify-mcp', args: ['${FACTORY_GRAPH}'] };
 
-export function graphFile(hub: string): string {
-  return path.join(workspaceRoot(hub), '.graph', 'graph.json');
+const graphDir = (factory: string): string => path.join(workspaceRoot(factory), '.graph');
+
+export function graphFile(factory: string): string {
+  return path.join(graphDir(factory), 'graph.json');
+}
+
+export function ticketGraphFile(factory: string, ticket: string): string {
+  return path.join(graphDir(factory), `${ticket.toUpperCase()}.json`);
+}
+
+/** The best graph there is for a ticket: its own, else the project's, else none. */
+export function graphFor(factory: string, ticket: string): string | undefined {
+  return [ticketGraphFile(factory, ticket), graphFile(factory)].find((f) => existsSync(f));
+}
+
+export function readGraph(file: string): Graph {
+  const g = JSON.parse(readFileSync(file, 'utf8')) as Partial<Graph>;
+  return { nodes: g.nodes ?? [], links: g.links ?? [] };
 }
 
 /** Adds the `graph` MCP server to .mcp.json if it isn't there. Returns true if it changed. */
-export function ensureGraphServer(hub: string): boolean {
-  const file = mcpFile(hub);
+export function ensureGraphServer(factory: string): boolean {
+  const file = mcpFile(factory);
   const mcp = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: Record<string, unknown> }) : {};
   mcp.mcpServers ??= {};
   if (mcp.mcpServers.graph) return false;
@@ -42,6 +83,7 @@ export function ensureGraphServer(hub: string): boolean {
   return true;
 }
 
+/** Keeps graphify's output out of git in this repo; its worktrees share the same exclude file. */
 function excludeGraphOut(clone: string): void {
   const exclude = path.join(clone, '.git', 'info', 'exclude');
   mkdirSync(path.dirname(exclude), { recursive: true });
@@ -49,78 +91,145 @@ function excludeGraphOut(clone: string): void {
   if (!text.split('\n').includes('graphify-out/')) appendFileSync(exclude, `${text && !text.endsWith('\n') ? '\n' : ''}graphify-out/\n`);
 }
 
+const indexOf = (dir: string): string => path.join(dir, 'graphify-out', 'graph.json');
+
+/** Indexes one checkout. Returns the problem, or undefined. */
+function index(dir: string, exec: Exec): string | undefined {
+  const u = exec('graphify', ['update', dir, '--no-cluster'], path.dirname(dir));
+  return u.status === 0 && existsSync(indexOf(dir)) ? undefined : `graphify update failed: ${u.out.split('\n').slice(-3).join(' ')}`;
+}
+
+/** Joins the indexes of `repos`, names every file `<repo>/<path>`, adds the cross-repo calls. */
+function assemble(repos: { name: string; dir: string }[], out: string, exec: Exec): { nodes: number; links: number; contracts: number } {
+  mkdirSync(path.dirname(out), { recursive: true });
+  const tmp = `${out}.${process.pid}.tmp`;
+  if (repos.length > 1) {
+    const m = exec('graphify', ['merge-graphs', ...repos.map((r) => indexOf(r.dir)), '--out', tmp], path.dirname(out));
+    if (m.status !== 0) throw new Error(`graphify merge-graphs failed: ${m.out}`);
+  } else {
+    writeFileSync(tmp, readFileSync(indexOf(repos[0].dir)));
+  }
+  const raw = JSON.parse(readFileSync(tmp, 'utf8')) as Graph & Record<string, unknown>;
+  const names = new Set(repos.map((r) => r.name));
+  const named = (repo: string | undefined, file: string | undefined): string | undefined => (file && repo && !file.startsWith(`${repo}/`) ? `${repo}/${file}` : file);
+  const repoOf = new Map<string, string | undefined>();
+  for (const n of raw.nodes) {
+    n.repo = repos.length === 1 ? repos[0].name : names.has(n.repo ?? '') ? n.repo : undefined;
+    n.source_file = named(n.repo, n.source_file);
+    repoOf.set(n.id, n.repo);
+  }
+  for (const l of raw.links) l.source_file = named(repoOf.get(l.source) ?? repoOf.get(l.target), l.source_file);
+  const { servers, clients } = scanContracts(repos);
+  const contracts = contractLinks(raw, servers, clients);
+  raw.links.push(...contracts);
+  writeFileSync(tmp, JSON.stringify(raw));
+  renameSync(tmp, out); // a reader never sees half a graph
+  return { nodes: raw.nodes.length, links: raw.links.length, contracts: contracts.length };
+}
+
 export interface GraphResult {
   file: string;
+  /** Repos in the graph, and those indexed again this time. */
   repos: string[];
+  updated: string[];
   skipped: string[];
   summary: string;
 }
 
-export function buildGraph(hub: string, exec: Exec = realExec): GraphResult {
-  if (exec('graphify', ['--help'], hub).status !== 0) {
-    throw new Error('graphify is not installed. Install it: pipx install "graphifyy[mcp]" (SETUP.md)');
-  }
-  const p = readProject(hub);
-  const ws = workspaceRoot(hub);
-  const graphs: string[] = [];
-  const repos: string[] = [];
-  const skipped: string[] = [];
-  for (const r of p.repos) {
-    const clone = path.join(ws, r.name);
-    if (!existsSync(path.join(clone, '.git'))) {
-      skipped.push(`${r.name} (no clone)`);
-      continue;
-    }
-    excludeGraphOut(clone);
-    const u = exec('graphify', ['update', clone, '--no-cluster'], ws);
-    const g = path.join(clone, 'graphify-out', 'graph.json');
-    if (u.status !== 0 || !existsSync(g)) {
-      skipped.push(`${r.name} (graphify update failed: ${u.out.split('\n').slice(-3).join(' ')})`);
-      continue;
-    }
-    graphs.push(g);
-    repos.push(r.name);
-  }
-  if (!graphs.length) throw new Error(`no repo could be indexed: ${skipped.join('; ')}`);
-  const out = graphFile(hub);
-  mkdirSync(path.dirname(out), { recursive: true });
-  let summary: string;
-  if (graphs.length === 1) {
-    copyFileSync(graphs[0], out);
-    summary = `1 repo, copied`;
-  } else {
-    const m = exec('graphify', ['merge-graphs', ...graphs, '--out', out], ws);
-    if (m.status !== 0) throw new Error(`graphify merge-graphs failed: ${m.out}`);
-    summary = m.out.split('\n').find((l) => l.startsWith('Merged')) ?? 'merged';
-  }
-  writeFileSync(path.join(path.dirname(out), 'built.json'), JSON.stringify({ at: new Date().toISOString(), repos, skipped }, null, 2) + '\n');
-  ensureGraphServer(hub);
-  return { file: out, repos, skipped, summary };
+interface Built {
+  at: string;
+  /** Repo -> the commit it was indexed at. */
+  commits: Record<string, string>;
 }
 
-/** Hours since the graph was built, or Infinity if it doesn't exist. */
-export function graphAgeHours(hub: string, now = Date.now()): number {
-  const f = graphFile(hub);
-  return existsSync(f) ? (now - statSync(f).mtimeMs) / 3_600_000 : Infinity;
+function readBuilt(factory: string): Built | undefined {
+  const f = path.join(graphDir(factory), 'built.json');
+  return existsSync(f) && existsSync(graphFile(factory)) ? (JSON.parse(readFileSync(f, 'utf8')) as Built) : undefined;
+}
+
+/** When the graph was last brought up to date, or undefined if it was never built. */
+export function graphBuiltAt(factory: string): Date | undefined {
+  const b = readBuilt(factory);
+  return b && new Date(b.at);
+}
+
+/**
+ * Brings the clones to their default branch and the graph to those commits. Only repos whose
+ * commit changed are indexed again, unless `all`. A repo that can't be fetched (offline) is
+ * used as it is; one that can't be indexed is left out and named in `skipped`.
+ */
+export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec } = {}): GraphResult {
+  const exec = opts.exec ?? realExec;
+  if (exec('graphify', ['--help'], factory).status !== 0) throw new Error('graphify is not installed. Install it: pipx install "graphifyy[mcp]" (SETUP.md)');
+  const before = readBuilt(factory);
+  const commits: Record<string, string> = {};
+  const updated: string[] = [];
+  const skipped: string[] = [];
+  const repos: { name: string; dir: string }[] = [];
+  for (const r of readProject(factory).repos) {
+    const dir = path.join(workspaceRoot(factory), r.name);
+    if (!existsSync(path.join(dir, '.git'))) {
+      skipped.push(`${r.name} (no clone: make init-clone)`);
+      continue;
+    }
+    const branch = r.default_branch ?? 'main';
+    if (exec('git', ['fetch', '--quiet', 'origin', branch], dir).status === 0) exec('git', ['merge', '--quiet', '--ff-only', `origin/${branch}`], dir);
+    else skipped.push(`${r.name}: fetch failed, using the clone as it is`);
+    const head = exec('git', ['rev-parse', 'HEAD'], dir).out;
+    if (opts.all || before?.commits[r.name] !== head || !existsSync(indexOf(dir))) {
+      excludeGraphOut(dir);
+      const problem = index(dir, exec);
+      if (problem) {
+        skipped.push(`${r.name} (${problem})`);
+        continue;
+      }
+      updated.push(r.name);
+    }
+    commits[r.name] = head;
+    repos.push({ name: r.name, dir });
+  }
+  if (!repos.length) throw new Error(`no repo could be indexed: ${skipped.join('; ')}`);
+  const file = graphFile(factory);
+  const same = before && Object.keys(before.commits).sort().join() === Object.keys(commits).sort().join();
+  let summary = 'already up to date';
+  if (updated.length || !same) {
+    const n = assemble(repos, file, exec);
+    summary = `${repos.length} repos, ${n.nodes} nodes, ${n.links} links, ${n.contracts} of them calls between repos`;
+  }
+  writeFileSync(path.join(graphDir(factory), 'built.json'), JSON.stringify({ at: new Date().toISOString(), commits } satisfies Built, null, 2) + '\n');
+  ensureGraphServer(factory);
+  return { file, repos: repos.map((r) => r.name), updated, skipped, summary };
+}
+
+/** The ticket's graph: its worktrees, with the clones for the repos it doesn't change. */
+export function buildTicketGraph(factory: string, ticket: string, exec: Exec = realExec): string {
+  const repos: { name: string; dir: string }[] = [];
+  for (const r of readProject(factory).repos) {
+    const tree = path.join(worktreesRoot(factory), ticket.toUpperCase(), r.name);
+    const clone = path.join(workspaceRoot(factory), r.name);
+    if (existsSync(tree)) {
+      const problem = index(tree, exec);
+      if (problem) throw new Error(`${r.name}: ${problem}`);
+      repos.push({ name: r.name, dir: tree });
+    } else if (existsSync(indexOf(clone))) repos.push({ name: r.name, dir: clone });
+  }
+  if (!repos.length) throw new Error(`${ticket} has no indexed repos`);
+  const file = ticketGraphFile(factory, ticket);
+  assemble(repos, file, exec);
+  return file;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const [cmd, hours] = process.argv.slice(2);
+  const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const [cmd] = process.argv.slice(2);
   try {
-    if (cmd === 'build' || cmd === 'ensure') {
-      const max = Number(hours ?? 24);
-      if (cmd === 'ensure' && graphAgeHours(hub) < max) {
-        console.log(`graph is fresh (${graphAgeHours(hub).toFixed(1)} h old)`);
-      } else {
-        const r = buildGraph(hub);
-        console.log(`graph: ${r.summary} -> ${r.file}`);
-        for (const s of r.skipped) console.log(`  skipped ${s}`);
-      }
-    } else {
-      process.stderr.write('usage: graph.ts build | ensure [hours]\n');
+    if (cmd !== 'build' && cmd !== 'ensure') {
+      process.stderr.write('usage: graph.ts build | ensure\n');
       process.exit(2);
     }
+    const r = buildGraph(factory, { all: cmd === 'build' });
+    console.log(`graph: ${r.summary}${r.updated.length ? ` (indexed ${r.updated.join(', ')})` : ''} -> ${r.file}`);
+    for (const s of r.skipped) console.log(`  warning: ${s}`);
   } catch (e) {
     process.stderr.write(`graph: ${(e as Error).message}\n`);
     process.exit(1);

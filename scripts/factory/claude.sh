@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # make claude [T=<ticket>]: start Claude Code in this factory, with its project's
-# MCP servers (tracker, graph, extras) and keys from .env. Before make init it
+# MCP servers (graph, extras). The tracker's keys stay with the factory's own code. Before make init it
 # starts plain Claude Code on the factory itself (to work on the template).
 # Extra arguments are passed to claude.
 set -euo pipefail
@@ -16,4 +16,4 @@ else
   echo "claude: no project yet (make init); working on the factory itself"
 fi
 # ${arr[@]+...}: an empty array under set -u fails in macOS's bash 3.2.
-exec scripts/factory/with-env.sh claude ${CLAUDE_PROJECT_ARGS[@]+"${CLAUDE_PROJECT_ARGS[@]}"} "$@"
+exec claude ${CLAUDE_PROJECT_ARGS[@]+"${CLAUDE_PROJECT_ARGS[@]}"} "$@"

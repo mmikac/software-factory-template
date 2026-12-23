@@ -3,7 +3,7 @@
 // set as text (h() uses textContent) and links are only made for http(s) URLs.
 
 type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
-type TicketState = 'working' | 'waiting' | 'blocked' | 'failed' | 'done' | 'idle';
+type TicketState = 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped';
 
 interface FactoryEvent {
   at: string;
@@ -29,20 +29,22 @@ interface Ticket {
   step: string | null;
   stage: StageId | null;
   state: TicketState;
+  boardStatus: string | null;
   updatedAt: string | null;
   stale: boolean;
-  repos: { name: string; branch: string | null; pr: string | null }[];
+  repos: { name: string; branch: string | null; pr: string | null; prState: string | null; checks: string | null }[];
   budget: { tokens: number; maxTokens: number; fixRounds: number; maxFixRounds: number; blocked: boolean; reason: string | null; costUsd: number };
   events: FactoryEvent[];
   evidence: { security: string | null; compliance: string | null };
 }
 interface State {
   generatedAt: string;
+  sync: { at: string | null; error: string | null };
   project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: Stage[];
   tickets: Ticket[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
-  usage: { totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null } };
+  usage: { totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null }; byStep: { step: string; runs: number; minutes: number; tokens: number; costUsd: number }[] };
   feed: FactoryEvent[];
 }
 interface ChatMessage {
@@ -84,7 +86,7 @@ const ago = (iso: string | null | undefined): string => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? 'now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
-const STATE_LABEL: Record<TicketState, string> = { working: 'working', waiting: 'needs you', blocked: 'blocked', failed: 'failed', done: 'shipped', idle: 'stale' };
+const STATE_LABEL: Record<TicketState, string> = { working: 'working', waiting: 'needs you', queued: 'queued', blocked: 'blocked', failed: 'failed', done: 'shipped', stopped: 'stopped' };
 const pill = (t: Ticket) => h('span', { class: `pill ${t.state}` }, STATE_LABEL[t.state]);
 
 const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"]')?.content ?? '';
@@ -156,7 +158,7 @@ function ticketTable(tickets: Ticket[], empty: string): HTMLElement {
             { class: 'row', tabindex: '0', onclick: () => open(t.id), onkeydown: (e: Event) => (e as KeyboardEvent).key === 'Enter' && open(t.id) },
             h('td', {}, h('code', {}, t.id)),
             h('td', {}, t.title ?? '-'),
-            h('td', {}, t.step ?? '-'),
+            h('td', {}, t.step ?? t.boardStatus ?? '-'),
             h('td', {}, pill(t)),
             h('td', {}, t.repos.map((r) => r.name).join(', ') || '-'),
             h('td', {}, ago(t.updatedAt)),
@@ -216,9 +218,10 @@ function page(s: State): HTMLElement {
     h('h2', {}, 'Factory floor'),
     h('div', { class: 'floor' }, ...s.stages.map((x) => building(x, s.tickets))),
     h('div', { class: 'belt', 'aria-hidden': 'true' }),
-    h('div', { class: 'legend' }, ...(['working', 'waiting', 'blocked', 'idle'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st]))),
+    h('div', { class: 'legend' }, ...(['working', 'queued', 'waiting', 'stopped', 'blocked'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st]))),
     h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Tickets in the factory'),
-    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Start one with make claude, then /pick <ID>.'),
+    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Give one the claude label on the board, assign it to yourself, then run make pick.'),
+    usageTable(s),
   );
 }
 
@@ -242,7 +245,15 @@ function closeDrawer(): void {
   renderDrawer();
 }
 
-const FLOW = ['triage', 'questions', 'needs-input', 'plan', 'plan-review', 'tests', 'code', 'checks', 'review', 'compliance', 'pr', 'ci', 'in-review', 'merged'];
+const FLOW = ['triage', 'questions', 'needs-input', 'plan', 'plan-review', 'code', 'checks', 'review', 'compliance', 'pr', 'ci', 'in-review', 'merged'];
+
+/** Where the tokens go, by step: what to look at first when a ticket costs too much. */
+function usageTable(s: State): Node {
+  const rows = s.usage.byStep;
+  if (!rows.length) return document.createTextNode('');
+  const cells = (tag: string, ...v: string[]) => h('tr', {}, ...v.map((x) => h(tag, {}, x)));
+  return h('details', {}, h('summary', {}, 'Tokens by step'), h('div', { class: 'panel' }, h('table', {}, h('thead', {}, cells('th', 'Step', 'Runs', 'Tokens', 'Minutes', 'Cost')), h('tbody', {}, ...rows.map((r) => cells('td', r.step, String(r.runs), fmt.format(r.tokens), String(r.minutes), `$${r.costUsd.toFixed(2)}`))))));
+}
 
 function ticketDrawer(t: Ticket): Child[] {
   const seen = new Set(t.events.map((e) => e.step));
@@ -254,7 +265,7 @@ function ticketDrawer(t: Ticket): Child[] {
     h('div', { class: 'steps' }, ...FLOW.map((st) => h('span', { class: st === t.step ? 'now' : seen.has(st) ? 'done' : '' }, st))),
     h('h2', {}, 'Repos and pull requests'),
     t.repos.length
-      ? h('div', { class: 'panel' }, h('table', {}, h('tbody', {}, ...t.repos.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, h('code', {}, r.branch ?? '-')), h('td', {}, r.pr ? link(r.pr, 'PR ↗') : '-'))))))
+      ? h('div', { class: 'panel' }, h('table', {}, h('tbody', {}, ...t.repos.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, h('code', {}, r.branch ?? '-')), h('td', {}, r.pr ? link(r.pr, 'PR ↗') : '-', r.prState ? h('span', { class: 'muted' }, ` ${r.prState}${r.prState === 'open' && r.checks ? ` · CI ${r.checks}` : ''}`) : null))))))
       : h('p', { class: 'empty' }, 'No worktrees or PRs yet.'),
     h('h2', {}, 'Budget'),
     h('p', {}, `${fmt.format(t.budget.tokens)} of ${fmt.format(t.budget.maxTokens)} tokens · fix rounds ${t.budget.fixRounds} of ${t.budget.maxFixRounds} · $${t.budget.costUsd.toFixed(2)}${t.budget.blocked ? ` · blocked: ${t.budget.reason ?? 'yes'}` : ''}`),
@@ -294,7 +305,7 @@ function chatDrawer(c: Thread): Child[] {
     return [
       ...intro,
       h('h2', {}, 'Summary for the ticket'),
-      h('p', { class: 'muted' }, 'Edit it if needed. Posting adds it as one comment on the ticket and lets /pick write the plan.'),
+      h('p', { class: 'muted' }, 'Edit it if needed. Posting adds it as one comment on the ticket and lets the factory write the plan (make pick).'),
       area,
       h(
         'div',
@@ -369,7 +380,7 @@ function render(): void {
   const s = state;
   document.getElementById('project')!.textContent = s.project ? `${s.project.name} · ${s.project.board}` : '';
   document.getElementById('usage')!.textContent = usageLine(s);
-  document.getElementById('updated')!.textContent = `updated ${new Date(s.generatedAt).toLocaleTimeString()}`;
+  document.getElementById('updated')!.textContent = s.sync.error ? `board not synced: ${s.sync.error}` : s.sync.at ? `board synced ${ago(s.sync.at)}` : 'board not synced yet';
   if (!s.project) {
     main.replaceChildren(h('p', { class: 'empty' }, 'This factory has no project yet. Run make init, then make scan and make graph.'));
     return;

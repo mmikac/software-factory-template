@@ -8,9 +8,10 @@
 //
 // It asks once for everything the factory needs:
 //   1. checks the tools (git, Claude Code, gh and its login)
-//   2. the project: tracker (Linear or Jira) and board, every GitHub repo (any number),
+//   2. the tracker (Linear or Jira), its board and your API key, tested right away; every GitHub repo (any number),
 //      compliance standards, storage provider
 //   3. the factory's settings: scope, budgets, branch prefix, UI port
+// The key goes into .env (gitignored, mode 600); only the factory's own code reads it.
 // Then it checks each repo with your gh login (reachable, default branch, branch
 // protection, CI), writes project.yaml and .mcp.json at the factory's root, and
 // clones the repos into workspace/ (gitignored). Nothing is written into the repos.
@@ -19,26 +20,24 @@
 // `make factory-update` can merge template changes without touching them (docs/adr/0012).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, stringify } from 'yaml';
+import { getPath, loadConfig } from './config.ts';
+import { trackerKeys, type TrackerKeys } from './env.ts';
 import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
 import { readProject, type RepoLink, type Tracker } from './project.ts';
+import type { BoardConfig, FactoryStatus } from './tracker/adapter.ts';
+import { connect, missingKeys } from './tracker/index.ts';
 
 export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
 export const COMPLIANCE = ['gdpr', 'soc2-iso27001', 'pci-dss', 'hipaa'] as const;
 export const STORAGE = ['aws', 'r2', 'spaces', 'hetzner', 'minio', 'other', 'none'] as const;
 export const PROJECT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-
-export const MCP_SERVERS: Record<Tracker, { name: string; url: string }> = {
-  linear: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
-  // v2 is Atlassian's recommended endpoint; tools=all lists every tool by name up front
-  // (instead of on-demand discovery), so the agents' fixed tool lists keep working.
-  jira: { name: 'atlassian', url: 'https://mcp.atlassian.com/v2/mcp?tools=all' },
-};
 
 export interface RepoAnswer {
   url: string;
@@ -210,9 +209,21 @@ export function projectYaml(a: Answers, repos: RepoLink[]): string {
   );
 }
 
-export function mcpJson(tracker: Tracker): string {
-  const s = MCP_SERVERS[tracker];
-  return JSON.stringify({ mcpServers: { [s.name]: { type: 'http', url: s.url }, graph: GRAPH_SERVER } }, null, 2) + '\n';
+/** The agents' MCP servers. The tracker is not one of them: the factory's code talks to its API (docs/adr/0013). */
+export function mcpJson(): string {
+  return JSON.stringify({ mcpServers: { graph: GRAPH_SERVER } }, null, 2) + '\n';
+}
+
+/** Saves keys in the gitignored .env, readable by you only. Other lines stay as they are. */
+export function saveKeys(factory: string, keys: TrackerKeys): void {
+  for (const v of Object.values(keys)) if (/[\s'"#]/.test(v)) throw new Error('a key has no spaces, quotes or #: copy it again');
+  const file = path.join(factory, '.env');
+  const old = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+  const names = Object.keys(keys);
+  const kept = old.filter((l) => !names.some((k) => new RegExp(`^\\s*(?:export\\s+)?${k}\\s*=`).test(l)));
+  while (kept.at(-1) === '') kept.pop();
+  writeFileSync(file, `${[...kept, ...Object.entries(keys).map(([k, v]) => `${k}=${v}`)].join('\n')}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600); // mode only applies to a new file
 }
 
 function cloneAll(factory: string, links: RepoLink[], run: Run): void {
@@ -244,7 +255,7 @@ export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boo
   if (unreachable.length) throw new Error(`can't reach with your gh login: ${unreachable.join(', ')}`);
 
   writeFileSync(projectFile(factory), projectYaml(a, checks.map((c) => c.link)));
-  writeFileSync(mcpFile(factory), mcpJson(a.tracker));
+  writeFileSync(mcpFile(factory), mcpJson());
   mkdirSync(profilesDir(factory), { recursive: true });
   writeFileSync(path.join(profilesDir(factory), '.gitkeep'), '');
   if (opts.clone !== false) cloneAll(factory, checks.map((c) => c.link), run);
@@ -286,7 +297,49 @@ async function number(ask: Ask, q: string, fallback: number): Promise<number> {
   }
 }
 
-export async function interview(ask: Ask, defaultName: string, run: Run = realRun): Promise<{ answers: Answers; checks: RepoCheck[] }> {
+/** Signs in to the tracker during the interview; the key itself never comes back from it. */
+export type SignIn = (a: Answers) => Promise<void>;
+
+function board(a: Answers): BoardConfig['board'] {
+  return a.tracker === 'linear' ? { team: a.linearTeam ?? '' } : { site: a.jiraSite ?? '', project: a.jiraProject ?? '' };
+}
+
+/** Signs in and reports what the board still lacks. Throws when the key or the board is wrong. */
+export async function checkBoard(factory: string, a: Answers, keys: TrackerKeys): Promise<string[]> {
+  const config = loadConfig(factory);
+  const statuses = (getPath(config, 'statuses') ?? {}) as Record<FactoryStatus, string>;
+  const { user, missingStatuses } = await connect(a.tracker, keys, { board: board(a), label: String(getPath(config, 'label') ?? 'claude'), statuses }).check();
+  return [`  ok: signed in as ${user}`, ...(missingStatuses.length ? [`  warning: the board has no status ${missingStatuses.join(', ')}: add them, or map them in project.yaml (SETUP.md section 3)`] : [])];
+}
+
+/** Uses the key already in .env or the environment; asks for it when it is missing or refused. */
+export function signIn(factory: string, ask: Ask, askSecret: (q: string) => Promise<string>, check = checkBoard): SignIn {
+  return async (a) => {
+    let keys = trackerKeys(factory);
+    for (let tries = 0; ; tries++) {
+      if (missingKeys(a.tracker, keys).length) {
+        if (a.tracker === 'linear') {
+          console.log('\nLinear API key: Settings > Security & access > Personal API keys (read and write).');
+          keys = { LINEAR_API_KEY: await askSecret('LINEAR_API_KEY') };
+        } else {
+          console.log('\nJira API token: https://id.atlassian.com/manage-profile/security/api-tokens');
+          keys = { JIRA_EMAIL: await ask('The email you sign in to Jira with', ''), JIRA_API_TOKEN: await askSecret('JIRA_API_TOKEN') };
+        }
+      }
+      try {
+        for (const line of await check(factory, a, keys)) console.log(line);
+        saveKeys(factory, keys);
+        return;
+      } catch (e) {
+        console.log(`  that did not work: ${(e as Error).message}`);
+        if (tries >= 2) throw new Error('could not sign in to the tracker. Check the key and the board, then run make init again', { cause: e });
+        keys = {};
+      }
+    }
+  };
+}
+
+export async function interview(ask: Ask, defaultName: string, run: Run = realRun, trackerSignIn?: SignIn): Promise<{ answers: Answers; checks: RepoCheck[] }> {
   console.log('\nSet up this factory for one project. Press Enter to accept the [default].\n');
   let name = '';
   while (!PROJECT_NAME.test(name)) {
@@ -301,6 +354,8 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
     a.jiraSite = (await ask('Jira site (e.g. acme.atlassian.net)', '')).toLowerCase();
     a.jiraProject = (await ask('Jira project key (the prefix of issue ids, e.g. SHOP)', '')).toUpperCase();
   }
+
+  await trackerSignIn?.(a);
 
   console.log('\nGitHub repos: link as many as the project has, one per line. Empty line to finish.');
   const checks: RepoCheck[] = [];
@@ -387,35 +442,51 @@ async function main(): Promise<void> {
   if (file) {
     answers = readAnswers(file);
   } else {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
+    // readline echoes what you type through this stream; while a key is typed it shows nothing.
+    let hidden = false;
+    const output = new Writable({ write: (chunk: Buffer, _enc, done) => (hidden ? done() : void process.stdout.write(chunk, () => done())) });
+    const rl = createInterface({ input: process.stdin, output, terminal: process.stdin.isTTY });
     // An async line iterator buffers lines, so piped answers (echo ... | make init) aren't lost.
     const lines = rl[Symbol.asyncIterator]();
     const ask: Ask = async (q, fallback) => {
       process.stdout.write(fallback ? `${q} [${fallback}]: ` : `${q}: `);
       const next = await lines.next();
       if (next.done) throw new Error('input ended before all questions were answered');
-      if (!process.stdin.isTTY) process.stdout.write(`${next.value}\n`);
+      if (!process.stdin.isTTY && !hidden) process.stdout.write(`${next.value}\n`);
       return next.value.trim() || fallback;
     };
+    const askSecret = async (q: string): Promise<string> => {
+      hidden = true;
+      try {
+        return await ask(`${q} (not shown)`, '');
+      } finally {
+        hidden = false;
+        process.stdout.write('\n');
+      }
+    };
     try {
-      ({ answers, checks } = await interview(ask, path.basename(factory).toLowerCase()));
+      ({ answers, checks } = await interview(ask, path.basename(factory).toLowerCase(), realRun, signIn(factory, ask, askSecret)));
     } finally {
       rl.close();
     }
   }
 
   const res = init(factory, answers, { clone, checks });
-  const tracker = answers.tracker === 'linear' ? 'Linear' : 'Jira';
   console.log(`\nFactory set up for ${answers.name}.`);
   console.log('  project.yaml and .mcp.json written (commit them: they are this factory\'s setup)');
   console.log(`  repos in ${res.workspace}${clone ? '' : ' (not cloned: --no-clone; run make init-clone)'}`);
   for (const c of res.repos) for (const w of c.warnings) console.log(`  warning: ${c.link.name}: ${w}`);
+  if (file) {
+    const missing = missingKeys(answers.tracker, trackerKeys(factory));
+    if (missing.length) console.log(`  warning: ${missing.join(' and ')} not set: put it in .env, then make doctor`);
+    else for (const line of await checkBoard(factory, answers, trackerKeys(factory))) console.log(line);
+  }
   console.log('\nNext:');
-  console.log(`  1. make claude, then in Claude Code: /mcp and sign in to ${tracker}`);
-  console.log('  2. on the board: the claude labels and the factory statuses (SETUP.md section 3)');
-  console.log('  3. make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)');
-  console.log('  4. make graph    (the code graph across the repos)');
-  console.log('  5. make doctor   (checks that everything is in place), then make ui');
+  console.log('  1. on the board: the claude labels and the factory statuses (SETUP.md section 3)');
+  console.log('  2. make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)');
+  console.log('  3. make graph    (the code graph across the repos)');
+  console.log('  4. make doctor   (checks that everything is in place)');
+  console.log('  5. make ui, and make pick in another terminal');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

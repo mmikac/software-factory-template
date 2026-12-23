@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { appendEvent, eventsFile, makeEvent, readEvents } from './events.ts';
+import { readEvents, recordEvent, type Step } from './events.ts';
 
 function factory(): string {
   const f = mkdtempSync(path.join(tmpdir(), 'events-factory-'));
@@ -11,34 +11,22 @@ function factory(): string {
   return f;
 }
 
-test('makeEvent records a step of a ticket on this board, and validates flags', () => {
+test('events are kept in order, with their links and notes', () => {
   const f = factory();
   const at = new Date('2026-01-02T03:04:05Z');
-  assert.deepEqual(makeEvent(f, ['shop-4', 'pr', '--title', 'Add notes', '--url', 'https://linear.app/x/SHOP-4', '--pr', 'api=https://github.com/a/api/pull/1', '--pr', 'web=https://github.com/a/web/pull/2'], at), {
-    at: '2026-01-02T03:04:05.000Z',
-    ticket: 'SHOP-4',
-    step: 'pr',
-    title: 'Add notes',
-    url: 'https://linear.app/x/SHOP-4',
-    prs: { api: 'https://github.com/a/api/pull/1', web: 'https://github.com/a/web/pull/2' },
-  });
-  assert.throws(() => makeEvent(f, ['OPS-1', 'triage']), /not on this project's board/);
-  assert.throws(() => makeEvent(f, ['SHOP-1', 'deploy']), /unknown step/);
-  assert.throws(() => makeEvent(f, ['SHOP-1', 'pr', '--url', 'javascript:alert(1)']), /http\(s\) URL/);
-  assert.throws(() => makeEvent(f, ['SHOP-1', 'pr', '--pr', 'api=file:///etc/passwd']), /repo=https/);
-  assert.throws(() => makeEvent(f, ['SHOP-1', 'pr', '--title']), /needs a value/);
+  recordEvent(f, { ticket: 'shop-4', step: 'triage', title: 'Add notes', url: 'https://linear.app/x/SHOP-4' }, at);
+  recordEvent(f, { ticket: 'SHOP-4', step: 'pr', prs: { api: 'https://github.com/a/api/pull/1' }, note: 'n' }, at);
+  assert.deepEqual(readEvents(f), [
+    { at: '2026-01-02T03:04:05.000Z', ticket: 'SHOP-4', step: 'triage', title: 'Add notes', url: 'https://linear.app/x/SHOP-4' },
+    { at: '2026-01-02T03:04:05.000Z', ticket: 'SHOP-4', step: 'pr', prs: { api: 'https://github.com/a/api/pull/1' }, note: 'n' },
+  ]);
 });
 
-test('readEvents returns appended events and skips broken lines', () => {
+test('events of other boards, unknown steps and links that are not http(s) are refused', () => {
   const f = factory();
-  appendEvent(f, makeEvent(f, ['SHOP-1', 'triage']));
-  appendFileSync(eventsFile(f), 'not json\n{"nope":1}\n');
-  appendEvent(f, makeEvent(f, ['SHOP-1', 'plan', '--note', 'plan written']));
-  assert.deepEqual(
-    readEvents(f).map((e) => [e.ticket, e.step, e.note]),
-    [
-      ['SHOP-1', 'triage', undefined],
-      ['SHOP-1', 'plan', 'plan written'],
-    ],
-  );
+  assert.throws(() => recordEvent(f, { ticket: 'OPS-1', step: 'triage' }), /not on this project's board/);
+  assert.throws(() => recordEvent(f, { ticket: 'SHOP-1', step: 'deploy' as Step }), /unknown step/);
+  assert.throws(() => recordEvent(f, { ticket: 'SHOP-1', step: 'pr', url: 'javascript:alert(1)' }), /http\(s\)/);
+  assert.throws(() => recordEvent(f, { ticket: 'SHOP-1', step: 'pr', prs: { api: 'file:///etc/passwd' } }), /http\(s\)/);
+  assert.deepEqual(readEvents(f), []);
 });

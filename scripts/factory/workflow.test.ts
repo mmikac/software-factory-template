@@ -1,0 +1,373 @@
+// The whole workflow with real git (local bare repos as GitHub), a fake board, fake `gh` and
+// fake agents: what a ticket goes through, what is paid for twice (nothing), and every stop.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, test } from 'node:test';
+import { readThread, writeThread } from './chat.ts';
+import type { AgentRequest } from './claude.ts';
+import { readEvents } from './events.ts';
+import type { Advice, ComplianceResult, Review } from './prompts.ts';
+import { lock } from './store.ts';
+import { replacePlan, type FactoryStatus, type PlanSections, type TicketDetail, type TrackerAdapter } from './tracker/adapter.ts';
+import { SIGNATURE, Workflow, type Deps, type Outcome } from './workflow.ts';
+import { realExec } from './workspace.ts';
+
+let factory = '';
+const savedWs = process.env.FACTORY_WORKSPACE;
+after(() => {
+  if (savedWs === undefined) delete process.env.FACTORY_WORKSPACE;
+  else process.env.FACTORY_WORKSPACE = savedWs;
+});
+Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' });
+
+const git = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+const tree = (repo: string): string => path.join(factory, 'ws', '.worktrees', 'SHOP-1', repo);
+const originOf = (repo: string): string => path.join(factory, 'origin', `${repo}.git`);
+
+function commit(repo: string, file: string, text: string): void {
+  mkdirSync(path.dirname(path.join(tree(repo), file)), { recursive: true });
+  writeFileSync(path.join(tree(repo), file), text);
+  git(tree(repo), 'add', '-A');
+  git(tree(repo), 'commit', '-qm', `feat(SHOP-1): ${file}`);
+}
+
+beforeEach(() => {
+  factory = mkdtempSync(path.join(tmpdir(), 'flow-'));
+  process.env.FACTORY_WORKSPACE = path.join(factory, 'ws');
+  mkdirSync(path.join(factory, 'profiles'));
+  mkdirSync(path.join(factory, 'ws'));
+  const repos = ['api', 'web'].map((name) => {
+    mkdirSync(originOf(name), { recursive: true });
+    git(originOf(name), 'init', '-q', '--bare', '-b', 'main');
+    const seed = mkdtempSync(path.join(tmpdir(), 'seed-'));
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(seed, 'README.md'), name);
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-qm', 'init');
+    git(seed, 'push', '-q', originOf(name), 'main');
+    writeFileSync(path.join(factory, 'profiles', `${name}.yaml`), `repo: ${name}\napproved: true\ncheck: ["npm test"]\nci_only: ["integration tests"]\n`);
+    return `  - { name: ${name}, owner: acme, repo: ${name}, url: ${originOf(name)}, role: api, default_branch: main }`;
+  });
+  writeFileSync(path.join(factory, 'project.yaml'), `name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\ncompliance: [gdpr]\nrepos:\n${repos.join('\n')}\n`);
+  writeFileSync(path.join(factory, 'factory.config.yaml'), 'budgets: { max_fix_rounds: 3, max_tokens_per_ticket: 1000000, max_turns_per_step: 60 }\nstatuses: { todo: Todo, ready_for_dev: Ready for dev }\n');
+});
+
+function ticket(status: FactoryStatus, more: Partial<TicketDetail> = {}): TicketDetail {
+  return { id: 'SHOP-1', title: 'Show orders', url: 'https://linear.app/a/SHOP-1', status, statusName: status, labels: ['claude'], scope: 'active', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', description: '## Context\nWhy\n\n## Acceptance criteria\n- [ ] AC1: orders are listed\n- totals are right', comments: [], related: [], ...more };
+}
+
+class Board implements TrackerAdapter {
+  t: TicketDetail;
+  subs: string[] = [];
+  constructor(t: TicketDetail) {
+    this.t = t;
+  }
+  async check() {
+    return { user: 'me', missingStatuses: [] };
+  }
+  async listTickets() {
+    return [this.t];
+  }
+  async getTicket() {
+    return structuredClone(this.t);
+  }
+  async comment(_id: string, body: string) {
+    this.t.comments.push({ author: 'me', body, createdAt: '2026-01-02T00:00:00Z' });
+  }
+  async setStatus(_id: string, s: FactoryStatus) {
+    this.t.status = s;
+  }
+  async writePlan(_id: string, s: PlanSections) {
+    this.t.description = replacePlan(this.t.description, s);
+  }
+  async addLabel(_id: string, l: string) {
+    this.t.labels.push(l);
+  }
+  async removeLabel(_id: string, l: string) {
+    this.t.labels = this.t.labels.filter((x) => x !== l);
+  }
+  async createSubTicket(_id: string, s: { title: string }) {
+    this.subs.push(s.title);
+    return `SHOP-${this.subs.length + 1}`;
+  }
+}
+
+const PLAN: Advice = {
+  result: 'plan',
+  plan: 'Add a list endpoint.',
+  compliance: 'OWASP. No personal data.',
+  repos: ['api'],
+  destructive_migration: false,
+  test_cases: [
+    { criterion: 'AC1', repo: 'api', level: 'unit', text: 'lists orders' },
+    { criterion: 'AC2', repo: 'api', level: 'unit', text: 'sums totals' },
+  ],
+};
+const APPROVE: Review = { verdict: 'approve', blocking: [], notes: [], coverage: [{ criterion: 'AC1', covered: true, by: 'orders.test' }], sensitive: false };
+const goodCode = (): void => commit('api', 'src/list.test.ts', "test('AC1-T1 lists orders')\ntest('AC2-T1 sums totals')\n");
+
+interface World {
+  board: Board;
+  runs: AgentRequest[];
+  gh: string[][];
+  checks: number;
+  pick: (id?: string) => Promise<Outcome>;
+}
+
+/** `answers` are used in order, one per agent run; a function runs first (e.g. commits code). */
+function world(t: TicketDetail, answers: unknown[], opts: { ci?: ('pass' | 'fail')[]; check?: () => boolean; pr?: Record<string, unknown> } = {}): World {
+  const board = new Board(t);
+  const w: World = { board, runs: [], gh: [], checks: 0, pick: async () => ({ ticket: '', state: 'nothing', message: '' }) };
+  const prs = new Set<string>();
+  const ci = [...(opts.ci ?? [])];
+  const deps: Deps = {
+    tracker: board,
+    agent: async (req) => {
+      w.runs.push(req);
+      assert.ok(answers.length, `unexpected ${req.agent} run: ${req.prompt.slice(0, 300)}`);
+      const a = answers.shift();
+      const data: unknown = typeof a === 'function' ? (a as () => unknown)() : a;
+      return { text: '', data, sessionId: req.resume ?? req.sessionId ?? 's' };
+    },
+    exec: (cmd, args, cwd) => {
+      if (cmd === 'graphify') return { status: null, out: '' };
+      if (cmd !== 'gh') return realExec(cmd, args, cwd);
+      w.gh.push(args);
+      const repo = /\/(api|web)\b/.exec(args.join(' '))?.[1] ?? '';
+      const url = `https://github.com/acme/${repo}/pull/1`;
+      if (args[1] === 'list') return { status: 0, out: JSON.stringify(prs.has(repo) ? [{ url }] : []) };
+      if (args[1] === 'create') prs.add(repo);
+      if (args[1] === 'create') return { status: 0, out: url };
+      if (args[1] === 'view' && args[0] === 'pr') {
+        const failed = ci.shift() === 'fail';
+        const headRefOid = existsSync(tree(repo)) ? git(tree(repo), 'rev-parse', 'HEAD') : 'x';
+        return { status: 0, out: JSON.stringify({ url, state: 'OPEN', reviewDecision: null, headRefOid, statusCheckRollup: [{ name: 'test', status: 'COMPLETED', conclusion: failed ? 'FAILURE' : 'SUCCESS', detailsUrl: 'https://github.com/acme/api/actions/runs/7/job/1' }], ...opts.pr }) };
+      }
+      if (args[0] === 'run') return { status: 0, out: 'test\tstep\t2026-01-01T00:00:00Z expected 2 got 3' };
+      if (args[0] === 'api') return { status: 0, out: JSON.stringify(args[1].includes('/reviews') ? [{ state: 'CHANGES_REQUESTED', body: 'Rename it', user: { login: 'ann' } }] : []) };
+      return { status: 0, out: '' };
+    },
+    shell: () => {
+      w.checks++;
+      return (opts.check?.() ?? true) ? { status: 0, out: 'ok' } : { status: 1, out: 'lint: no-unused' };
+    },
+    log: () => {},
+    sleep: async () => {},
+  };
+  w.pick = (id = 'SHOP-1') => new Workflow(factory, deps).pick(id || undefined);
+  return w;
+}
+
+/** A ticket whose plan was written by the factory and approved by a human. */
+async function approvedTicket(advice: Advice = PLAN): Promise<TicketDetail> {
+  const w = world(ticket('todo'), [advice]);
+  assert.equal((await w.pick()).state, 'waiting');
+  return { ...w.board.t, status: 'ready_for_dev' };
+}
+
+test('Todo: the advisor gets the whole ticket and its answer becomes the plan on the ticket', async () => {
+  const related = [{ id: 'SHOP-9', relation: 'parent', title: 'Orders epic', statusName: 'In progress', description: 'All order screens' }];
+  const w = world(ticket('todo', { related, comments: [{ author: 'Ann', body: 'Newest first please', createdAt: '2026-01-01T00:00:00Z' }] }), [PLAN]);
+  const o = await w.pick('');
+  assert.equal(o.state, 'waiting');
+  assert.equal(w.board.t.status, 'plan_review');
+  for (const text of ['Newest first please', 'All order screens', 'AC2: totals are right', 'gdpr']) assert.ok(w.runs[0].prompt.includes(text), text);
+  assert.match(w.board.t.description, /## Context\nWhy/);
+  assert.match(w.board.t.description, /\*\*Repos:\*\* `api`[\s\S]*- AC1-T1 \(unit, api\): lists orders\n- AC2-T1/);
+  assert.deepEqual(w.board.t.labels, ['claude'], 'the lock label is gone');
+});
+
+test('Todo: no acceptance criteria costs no tokens, only a comment', async () => {
+  const w = world(ticket('todo', { description: 'Make it nice' }), []);
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.equal(w.board.t.status, 'needs_input');
+  assert.match(w.board.t.comments[0].body, /Acceptance criteria/);
+});
+
+test('Todo: an incomplete plan is sent back once, then refused', async () => {
+  const bad = { ...PLAN, test_cases: PLAN.test_cases?.slice(0, 1) };
+  const w = world(ticket('todo'), [bad, PLAN]);
+  await w.pick();
+  assert.match(w.runs[1].prompt, /AC2 has no test case/);
+  assert.equal(w.runs[1].resume, 's');
+  const twice = world(ticket('todo'), [bad, bad]);
+  await assert.rejects(twice.pick(), /can't be used: AC2 has no test case/);
+  assert.equal(twice.board.t.status, 'todo');
+  assert.deepEqual(twice.board.t.labels, ['claude']);
+});
+
+test('questions open a chat; the confirmed answers go into the plan', async () => {
+  const w = world(ticket('todo'), [{ result: 'questions', questions: ['Which currency?'] }, PLAN]);
+  await w.pick();
+  assert.equal(w.board.t.status, 'needs_input');
+  assert.match(w.board.t.comments[0].body, /1\. Which currency\?/);
+  await assert.rejects(w.pick(), /open questions: answer them/);
+  const thread = readThread(factory, 'SHOP-1');
+  assert.ok(thread);
+  writeThread(factory, { ...thread, status: 'resolved', summary: 'Always EUR' });
+  assert.equal((await w.pick('')).state, 'waiting');
+  assert.match(w.runs[1].prompt, /Always EUR/);
+  assert.equal(readThread(factory, 'SHOP-1')?.status, 'done');
+});
+
+test('a split creates each sub-ticket once', async () => {
+  const sub = (title: string) => ({ title, description: '## Acceptance criteria\n- works' });
+  const w = world(ticket('todo'), [{ result: 'split', split: [sub('A'), sub('B')] }, { result: 'split', split: [sub('A'), sub('B')] }]);
+  await w.pick();
+  await w.pick();
+  assert.deepEqual(w.board.subs, ['A', 'B']);
+});
+
+test('Ready for dev: code, checks, review, PR and CI, without a compliance run for a harmless change', async () => {
+  const w = world(await approvedTicket(), [goodCode, APPROVE]);
+  const o = await w.pick();
+  assert.equal(o.state, 'waiting');
+  assert.equal(w.board.t.status, 'in_review');
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer']);
+  assert.deepEqual(w.runs[0].allow, ['Bash(npm test:*)']);
+  assert.match(w.runs[1].prompt, /AC1-T1 lists orders/, 'the reviewer gets the diff');
+  assert.equal(git(originOf('api'), 'rev-parse', 'claude/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
+  const body = readFileSync(path.join(factory, '.factory', 'runs', 'pr-SHOP-1-api.md'), 'utf8');
+  for (const part of ['## Plan', '- `npm test`: passed', 'no separate compliance review was run', 'Security checks']) assert.ok(body.includes(part), part);
+  assert.deepEqual(readEvents(factory).at(-1)?.prs, { api: 'https://github.com/acme/api/pull/1' });
+});
+
+test('problems found by code go to the coder\'s same session, before any reviewer is paid', async () => {
+  let ok = false;
+  const w = world(
+    await approvedTicket(),
+    [
+      () => commit('api', 'a.test.ts', "test('AC1-T1')\n"),
+      goodCode,
+      () => {
+        ok = true;
+        commit('api', 'b.ts', 'x\n');
+      },
+      APPROVE,
+    ],
+    { check: () => ok },
+  );
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'coder', 'coder', 'reviewer']);
+  assert.match(w.runs[1].prompt, /no test for AC2-T1/);
+  assert.match(w.runs[2].prompt, /lint: no-unused/);
+  assert.equal(w.runs[2].resume, w.runs[0].sessionId);
+});
+
+test('review findings are fixed and reviewed again in the reviewer\'s session; red CI goes back too', async () => {
+  const changes: Review = { ...APPROVE, verdict: 'request-changes', blocking: [{ file: 'a.ts', problem: 'wrong order', fix: 'sort' }] };
+  const w = world(await approvedTicket(), [goodCode, changes, () => commit('api', 'c.ts', '1\n'), APPROVE, () => commit('api', 'c.ts', '2\n'), APPROVE], { ci: ['fail'], check: () => true });
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer', 'coder', 'reviewer', 'coder', 'reviewer']);
+  assert.match(w.runs[2].prompt, /wrong order Fix: sort/);
+  assert.equal(w.runs[3].resume, w.runs[1].sessionId);
+  assert.match(w.runs[4].prompt, /expected 2 got 3/);
+});
+
+test('sensitive changes get the compliance agent; a human decision is asked once and kept as evidence', async () => {
+  const ask: ComplianceResult = { verdict: 'needs-human', blocking: [], for_human: ['Is the vendor approved?'], evidence: 'Checked GDPR.' };
+  const w = world(await approvedTicket(), [() => (goodCode(), commit('api', 'src/auth/guard.ts', 'x\n')), APPROVE, ask, APPROVE, ask]);
+  assert.equal((await w.pick()).message, 'a compliance decision is needed: Is the vendor approved?');
+  assert.match(w.runs[2].prompt, /sensitive files src\/auth\/guard\.ts/);
+  await w.board.comment('SHOP-1', 'Yes, approved by legal');
+  w.board.t.status = 'ready_for_dev';
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.match(w.runs[4].prompt, /approved by legal/);
+  assert.match(readFileSync(path.join(factory, '.factory/evidence/SHOP-1/compliance.md'), 'utf8'), /Decided by a human/);
+});
+
+test('three failed rounds stop the ticket and say what was tried', async () => {
+  const w = world(await approvedTicket(), [goodCode, () => {}, () => {}], { check: () => false });
+  const o = await w.pick();
+  assert.equal(o.state, 'blocked');
+  assert.equal(w.board.t.status, 'needs_input');
+  assert.deepEqual(w.board.t.labels, ['claude', 'claude-blocked']);
+  assert.match(w.board.t.comments.at(-1)?.body ?? '', /Factory stopped[\s\S]*3\. checks: the repo checks fail/);
+  await assert.rejects(w.pick(), /is blocked/);
+});
+
+test('an interrupted run continues: finished work is not paid for again', async () => {
+  const t = await approvedTicket();
+  const w = world(t, [goodCode, () => { throw new Error('network down'); }, APPROVE]);
+  await assert.rejects(w.pick(), /network down/);
+  assert.equal(readEvents(factory).at(-1)?.step, 'error');
+  assert.deepEqual(w.board.t.labels, ['claude']);
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer', 'reviewer']);
+  assert.equal(w.checks, 1, 'the same code is not checked twice');
+});
+
+test('a destructive migration needs its own approval of this exact plan, by a human', async () => {
+  const t = await approvedTicket({ ...PLAN, destructive_migration: true });
+  const phrase = /approve destructive migration \w+/.exec(t.comments.at(-1)?.body ?? '')?.[0] ?? '';
+  assert.ok(phrase && t.comments.at(-1)?.body.includes(SIGNATURE));
+  const w = world(t, [goodCode, APPROVE, { verdict: 'pass', blocking: [], for_human: [], evidence: 'ok' }]);
+  await assert.rejects(w.pick(), /destructive migration that nobody approved/);
+  assert.equal(w.board.t.status, 'plan_review');
+  w.board.t.comments.push({ author: 'Ann', body: phrase, createdAt: '2026-01-03T00:00:00Z' });
+  w.board.t.status = 'ready_for_dev';
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer', 'compliance']);
+});
+
+test('two repos: both PRs exist and link each other', async () => {
+  const both: Advice = { ...PLAN, repos: ['api', 'web'] };
+  const w = world(await approvedTicket(both), [() => (goodCode(), commit('web', 'list.tsx', 'x\n')), APPROVE]);
+  await w.pick();
+  assert.match(readFileSync(path.join(factory, '.factory/runs/pr-SHOP-1-api.md'), 'utf8'), /Related PRs\n- web: https:\/\/github\.com\/acme\/web\/pull\/1/);
+  assert.equal(w.gh.filter((a) => a[1] === 'create').length, 2);
+});
+
+test('a moved base is merged once the branch was pushed; nothing is force-pushed', async () => {
+  const w = world(await approvedTicket(), [goodCode, APPROVE, () => commit('api', 'd.ts', '1\n'), APPROVE], { pr: {} });
+  await w.pick();
+  const other = mkdtempSync(path.join(tmpdir(), 'other-'));
+  git(other, 'clone', '-q', originOf('api'), '.');
+  writeFileSync(path.join(other, 'new.txt'), 'x');
+  git(other, 'add', '.');
+  git(other, 'commit', '-qm', 'other work');
+  git(other, 'push', '-q', 'origin', 'main');
+  // A human asks for changes on the PR.
+  const again = world({ ...w.board.t }, [() => commit('api', 'd.ts', '1\n'), APPROVE], { pr: { reviewDecision: 'CHANGES_REQUESTED' } });
+  assert.equal((await again.pick()).state, 'waiting');
+  assert.match(again.runs[0].prompt, /ann: Rename it/);
+  assert.ok(existsSync(path.join(tree('api'), 'new.txt')));
+  assert.equal(git(originOf('api'), 'rev-parse', 'claude/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
+  await assert.rejects(again.pick(), /waits for your review/, 'the same feedback is not worked on twice');
+});
+
+test('In review: merged PRs finish the ticket and remove its worktrees', async () => {
+  const w = world(await approvedTicket(), [goodCode, APPROVE]);
+  await w.pick();
+  const merged = world({ ...w.board.t }, [], { pr: { state: 'MERGED' } });
+  assert.equal((await merged.pick()).state, 'done');
+  assert.equal(existsSync(tree('api')), false);
+  assert.equal(readEvents(factory).at(-1)?.step, 'merged');
+});
+
+test('refuses what it must not touch: other factories\' work, unlabelled, unplanned, out-of-sprint and busy tickets', async () => {
+  const refuse = (t: TicketDetail, why: RegExp) => assert.rejects(world(t, []).pick(), why);
+  await refuse(ticket('todo', { labels: ['claude', 'claude-working'] }), /another factory/);
+  await refuse(ticket('todo', { labels: [] }), /does not have the 'claude' label/);
+  await refuse(ticket('ready_for_dev'), /no Plan and Test cases/);
+  await refuse({ ...(await approvedTicket()), scope: 'backlog' }, /not in the active sprint/);
+  await refuse(ticket('plan_review'), /plan waits for you/);
+  await assert.rejects(world(ticket('todo'), []).pick('OPS-1'), /not on this project's board/);
+  lock(factory, 'SHOP-1', process.ppid);
+  await refuse(ticket('todo'), /already being worked on/);
+});
+
+test('with nothing given it takes started work first, then the first Todo', () => {
+  const w = new Workflow(factory, {} as Deps);
+  const t = (id: string, status: FactoryStatus, more: Partial<TicketDetail> = {}) => ({ ...ticket(status, more), id });
+  assert.equal(w.next([t('SHOP-1', 'todo'), t('SHOP-2', 'ready_for_dev')])?.id, 'SHOP-2');
+  assert.equal(w.next([t('SHOP-1', 'todo', { scope: 'backlog' }), t('SHOP-3', 'todo'), t('SHOP-2', 'ready_for_dev', { scope: 'backlog' })])?.id, 'SHOP-3');
+  assert.equal(w.next([t('SHOP-1', 'todo', { labels: ['claude', 'claude-blocked'] }), t('SHOP-2', 'needs_input')]), undefined);
+});

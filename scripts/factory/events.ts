@@ -1,17 +1,8 @@
-#!/usr/bin/env node
-// The factory's progress log, for the Factory UI (spec section 14).
-//
-//   node scripts/factory/events.ts <TICKET> <step> [--title T] [--url U] [--pr repo=url]... [--note N]
-//
-// /pick calls it at each step. One JSON line per call in <hub>/.factory/events.jsonl:
-//   { at, ticket, step, title?, url?, prs?, note? }
-// The ticket must be on this factory's board.
-// The UI places each ticket on the Factory floor by its latest step.
+// The factory's progress log (spec section 14): which step each ticket entered, and when.
+// The workflow records it; the Factory UI places each ticket on the floor by its latest step.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkTicket, readProject } from './project.ts';
+import { openStore } from './store.ts';
 
 /** Steps in the order a ticket moves through them; the UI maps them to stages. */
 export const STEPS = [
@@ -44,65 +35,41 @@ export interface FactoryEvent {
   note?: string;
 }
 
-export function eventsFile(hub: string): string {
-  return path.join(hub, '.factory', 'events.jsonl');
-}
-
 const HTTP = /^https?:\/\/[^\s]+$/;
 
-export function makeEvent(factory: string, args: string[], now = new Date()): FactoryEvent {
-  const [ticketArg, step, ...rest] = args;
-  if (!ticketArg || !step) throw new Error('usage: events.ts <TICKET> <step> [--title T] [--url U] [--pr repo=url]... [--note N]');
-  if (!(STEPS as readonly string[]).includes(step)) throw new Error(`unknown step '${step}'; one of: ${STEPS.join(', ')}`);
-  const ticket = ticketArg.toUpperCase();
+/** Records that a ticket of this board entered a step. Links must be http(s): the UI renders them. */
+export function recordEvent(factory: string, ev: Omit<FactoryEvent, 'at'>, now = new Date()): FactoryEvent {
+  const ticket = ev.ticket.toUpperCase();
   checkTicket(readProject(factory), ticket);
-  const ev: FactoryEvent = { at: now.toISOString(), ticket, step: step as Step };
-  for (let i = 0; i < rest.length; i += 2) {
-    const [flag, value] = [rest[i], rest[i + 1]];
-    if (value === undefined) throw new Error(`${flag} needs a value`);
-    if (flag === '--title') ev.title = value.slice(0, 200);
-    else if (flag === '--note') ev.note = value.slice(0, 500);
-    else if (flag === '--url') {
-      if (!HTTP.test(value)) throw new Error(`--url must be an http(s) URL: ${value}`);
-      ev.url = value;
-    } else if (flag === '--pr') {
-      const m = /^([\w.-]+)=(https?:\/\/\S+)$/.exec(value);
-      if (!m) throw new Error(`--pr must be repo=https://...: ${value}`);
-      ev.prs = { ...ev.prs, [m[1]]: m[2] };
-    } else throw new Error(`unknown flag ${flag}`);
-  }
-  return ev;
+  if (!STEPS.includes(ev.step)) throw new Error(`unknown step '${ev.step}'; one of: ${STEPS.join(', ')}`);
+  for (const u of [ev.url, ...Object.values(ev.prs ?? {})]) if (u !== undefined && !HTTP.test(u)) throw new Error(`not an http(s) URL: ${u}`);
+  const e: FactoryEvent = {
+    at: now.toISOString(),
+    ticket,
+    step: ev.step,
+    ...(ev.title && { title: ev.title.slice(0, 200) }),
+    ...(ev.url && { url: ev.url }),
+    ...(ev.prs && { prs: ev.prs }),
+    ...(ev.note && { note: ev.note.slice(0, 500) }),
+  };
+  openStore(factory)
+    .prepare('INSERT INTO events (at, ticket, step, title, url, prs, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(e.at, e.ticket, e.step, e.title ?? null, e.url ?? null, e.prs ? JSON.stringify(e.prs) : null, e.note ?? null);
+  return e;
 }
 
-export function appendEvent(hub: string, ev: FactoryEvent): void {
-  mkdirSync(path.dirname(eventsFile(hub)), { recursive: true });
-  appendFileSync(eventsFile(hub), JSON.stringify(ev) + '\n');
-}
+type EventRow = Record<'title' | 'url' | 'prs' | 'note', string | null> & { at: string; ticket: string; step: Step };
 
-/** Every event, oldest first; unreadable lines are skipped. */
-export function readEvents(hub: string): FactoryEvent[] {
-  if (!existsSync(eventsFile(hub))) return [];
-  return readFileSync(eventsFile(hub), 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .flatMap((l) => {
-      try {
-        const e = JSON.parse(l) as FactoryEvent;
-        return e.ticket && e.step ? [e] : [];
-      } catch {
-        return [];
-      }
-    });
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  try {
-    const ev = makeEvent(hub, process.argv.slice(2));
-    appendEvent(hub, ev);
-    console.log(`event: ${ev.ticket} ${ev.step}`);
-  } catch (e) {
-    process.stderr.write(`events: ${(e as Error).message}\n`);
-    process.exit(2);
-  }
+/** Every event, oldest first. */
+export function readEvents(factory: string): FactoryEvent[] {
+  const rows = openStore(factory).prepare('SELECT at, ticket, step, title, url, prs, note FROM events ORDER BY id').all() as unknown as EventRow[];
+  return rows.map((r) => ({
+    at: r.at,
+    ticket: r.ticket,
+    step: r.step,
+    ...(r.title && { title: r.title }),
+    ...(r.url && { url: r.url }),
+    ...(r.prs && { prs: JSON.parse(r.prs) as Record<string, string> }),
+    ...(r.note && { note: r.note }),
+  }));
 }

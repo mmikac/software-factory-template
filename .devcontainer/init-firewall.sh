@@ -2,7 +2,7 @@
 # Network allowlist for the factory sandbox.
 # Based on Anthropic's reference Claude Code devcontainer firewall:
 # https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh
-# Changes (marked "factory:"): package registries, Linear API + MCP, GitHub
+# Changes (marked "factory:"): package registries, Linear and Jira APIs, GitHub
 # content hosts, and an optional extra-domains file.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'       # Stricter word splitting
@@ -90,10 +90,8 @@ ALLOWED_DOMAINS=(
     "objects.githubusercontent.com"
     "raw.githubusercontent.com"
     "codeload.github.com"
-    # Tracker: Linear API (dispatcher) and Linear MCP server (agents)
+    # Tracker APIs (the factory's own code). Jira also needs your site in firewall-extra-domains.txt
     "api.linear.app"
-    "mcp.linear.app"
-    "mcp.atlassian.com"
     "api.atlassian.com"
 )
 # Optional first argument: path to the extra-domains file (devcontainer.json passes it).

@@ -1,4 +1,5 @@
 # Extra domains the sandbox may reach, one per line (comments allowed).
 # Add only what the project really needs; every entry widens what agents can reach.
+# With Jira, add your site: <yours>.atlassian.net
 # Example:
 # api.example.com

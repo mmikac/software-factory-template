@@ -16,20 +16,28 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from './config.ts';
+import { agentEnv } from './env.ts';
 import { workspaceRoot, worktreesRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
 import { checkTicket, readProject, type Project, type RepoLink } from './project.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
-const realExec: Exec = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return { status: r.error ? null : r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
+const BUFFER = 64 * 1024 * 1024;
+
+/** `out` is stdout; when the command failed, stderr too, so messages say why. */
+export const realExec: Exec = (cmd, args, cwd) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: BUFFER });
+  if (r.error) return { status: null, out: r.error.message };
+  return { status: r.status, out: `${r.stdout}${r.status === 0 ? '' : r.stderr}`.trim() };
 };
 
 /** Runs a profile command through the shell, streaming nothing; returns its output. */
-const realShell = (command: string, cwd: string): { status: number | null; out: string } => {
-  const r = spawnSync('bash', ['-lc', command], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+export type Shell = (command: string, cwd: string) => { status: number | null; out: string };
+
+export const realShell: Shell = (command, cwd) => {
+  // Repo code runs here (tests, installs): it gets no tracker key.
+  const r = spawnSync('bash', ['-lc', command], { cwd, env: agentEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: BUFFER });
   return { status: r.error ? null : r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 };
 

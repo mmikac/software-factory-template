@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { connect } from './connect.ts';
 import { doctor, laptopChecks } from './doctor.ts';
+import type { TrackerAdapter } from './tracker/adapter.ts';
 import type { Exec } from './workspace.ts';
 
 let hub = '';
@@ -23,7 +24,7 @@ before(() => {
       '  - { name: api, owner: acme, repo: shop-api, url: https://github.com/acme/shop-api.git, role: api }\n' +
       '  - { name: web, owner: acme, repo: shop-web, url: https://github.com/acme/shop-web.git, role: web }\n',
   );
-  writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { atlassian: { type: 'http', url: 'https://mcp.atlassian.com/v2/mcp' } } }));
+  writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { other: { type: 'http', url: 'https://x.dev/mcp' } } }));
   writeFileSync(path.join(dir, 'profiles', 'api.yaml'), 'repo: api\napproved: true\ncheck: ["pnpm test"]\n');
   mkdirSync(path.join(`${hub}.ws`, 'api', '.git'), { recursive: true });
 });
@@ -53,8 +54,10 @@ test('laptopChecks: Node version, tools, gh login, graphify is only a warning', 
   ]);
 });
 
-test('doctor reports each repo: reachable, cloned, profile, and the graph, with fixes', () => {
-  const { checks, ok } = doctor(hub, tools([], ['shop-web']));
+const board = (missingStatuses: string[] = []) => () => ({ check: async () => ({ user: 'Ann', missingStatuses }) }) as unknown as TrackerAdapter;
+
+test('doctor reports each repo: reachable, cloned, profile, and the graph, with fixes', async () => {
+  const { checks, ok } = await doctor(hub, tools([], ['shop-web']), board());
   const issues = checks.filter((c) => c.level !== 'ok').map((c) => `${c.level} ${c.what} -> ${c.fix}`);
   assert.equal(ok, false);
   assert.deepEqual(issues.map((i) => i.split(' -> ')[0]), [
@@ -65,7 +68,13 @@ test('doctor reports each repo: reachable, cloned, profile, and the graph, with 
     'warn code graph not built (' + path.join(`${hub}.ws`, '.graph', 'graph.json') + ')',
   ]);
   assert.ok(checks.some((c) => c.level === 'ok' && c.what === 'api: profile approved (check: pnpm test)'));
-  assert.ok(checks.some((c) => c.level === 'ok' && /atlassian MCP server configured/.test(c.what)));
+  assert.ok(checks.some((c) => c.level === 'ok' && c.what === 'tracker: signed in as Ann'));
+});
+
+test('doctor fails on a missing key and on missing board statuses', async () => {
+  const fails = async (tracker: () => TrackerAdapter) => (await doctor(hub, tools(), tracker)).checks.filter((c) => c.level === 'fail').map((c) => c.what).join();
+  assert.match(await fails(board(['Plan review'])), /no status Plan review/);
+  assert.match(await fails(() => { throw new Error('JIRA_API_TOKEN not set'); }), /tracker: JIRA_API_TOKEN not set/);
 });
 
 test('connect adds an https MCP server, and refuses keys, reserved names and http', () => {
@@ -73,7 +82,7 @@ test('connect adds an https MCP server, and refuses keys, reserved names and htt
   assert.equal(connect(hub, 'sentry', 'https://mcp.sentry.dev/mcp/v2'), 'updated');
   const mcp = JSON.parse(readFileSync(path.join(hub, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, { url: string }> };
   assert.equal(mcp.mcpServers.sentry.url, 'https://mcp.sentry.dev/mcp/v2');
-  assert.ok(mcp.mcpServers.atlassian);
+  assert.ok(mcp.mcpServers.other);
   assert.throws(() => connect(hub, 'graph', 'https://x.dev'), /managed by the factory/);
   assert.throws(() => connect(hub, 'x1', 'http://x.dev'), /https/);
   assert.throws(() => connect(hub, 'x1', 'https://x.dev/mcp?api_key=abc'), /looks like a key/);
@@ -81,9 +90,9 @@ test('connect adds an https MCP server, and refuses keys, reserved names and htt
   assert.throws(() => connect(hub, 'Bad Name', 'https://x.dev'), /lowercase/);
 });
 
-test('doctor without a project says to run make init', () => {
+test('doctor without a project says to run make init', async () => {
   const empty = mkdtempSync(path.join(tmpdir(), 'doctor-empty-'));
-  const { checks, ok } = doctor(empty, tools());
+  const { checks, ok } = await doctor(empty, tools());
   assert.equal(ok, false);
   assert.ok(checks.some((c) => c.level === 'fail' && /make init/.test(c.what)));
   assert.throws(() => connect(empty, 'x1', 'https://x.dev'), /make init/);

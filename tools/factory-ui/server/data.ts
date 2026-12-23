@@ -1,19 +1,21 @@
 // What the Factory UI shows, built from the factory's own files (read-only).
 // Never reads .env or keys; ticket text in the result is untrusted: the client escapes it.
 //
-//   .factory/events.jsonl      /pick's progress log (scripts/factory/events.ts): the floor
-//   .factory/metrics.jsonl     tokens, turns, cost and per-model usage per run (budget.ts)
-//   .factory/agents.jsonl      subagent start/stop (agent-log hook): agent utilisation
-//   .factory/budget/<ID>.json  fix rounds, tokens, circuit breaker per ticket
+//   .factory/factory.db        progress, runs and tokens, budgets, chats, and the synced copy of
+//                              the board and the PRs (scripts/factory/store.ts, sync.ts)
 //   .factory/evidence/<ID>/    security.md, compliance.md
 //   workspace/.worktrees       ticket worktrees (repos, branch)
 //   project.yaml               the project: board, repos, keys
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { createStore, readRuns } from '../../../scripts/factory/budget.ts';
+import { readThread } from '../../../scripts/factory/chat.ts';
 import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
 import { readEvents, type FactoryEvent, type Step } from '../../../scripts/factory/events.ts';
 import { hasProject, readProject, ticketKey, type Project } from '../../../scripts/factory/project.ts';
+import { openStore, runningTickets } from '../../../scripts/factory/store.ts';
+import type { FactoryStatus } from '../../../scripts/factory/tracker/adapter.ts';
 import { listWorktrees } from '../../../scripts/factory/workspace.ts';
 
 export type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
@@ -28,12 +30,12 @@ export interface Stage {
 
 /** The Factory floor: five stages, your two booths, and Shipped. */
 export const STAGES: Stage[] = [
-  { id: 'intake', label: 'Intake', kind: 'stage', who: 'triage · haiku', steps: ['triage'] },
+  { id: 'intake', label: 'Intake', kind: 'stage', who: 'factory code', steps: ['triage'] },
   { id: 'planning', label: 'Planning', kind: 'stage', who: 'advisor · opus', steps: ['questions', 'plan'] },
   { id: 'approve', label: 'You approve', kind: 'booth', who: 'you · chat + tracker', steps: ['needs-input', 'plan-review'] },
   { id: 'build', label: 'Build', kind: 'stage', who: 'coder · sonnet', steps: ['tests', 'code', 'checks'] },
   { id: 'quality', label: 'Quality', kind: 'stage', who: 'reviewer + compliance · opus', steps: ['review', 'compliance'] },
-  { id: 'ship', label: 'Ship', kind: 'stage', who: 'coder · sonnet', steps: ['pr', 'ci'] },
+  { id: 'ship', label: 'Ship', kind: 'stage', who: 'factory code', steps: ['pr', 'ci'] },
   { id: 'merge', label: 'You merge', kind: 'booth', who: 'you · GitHub', steps: ['in-review'] },
   { id: 'shipped', label: 'Shipped', kind: 'end', who: '', steps: ['merged'] },
 ];
@@ -48,10 +50,13 @@ export interface TicketView {
   url: string | null;
   step: Step | null;
   stage: StageId | null;
-  state: 'working' | 'waiting' | 'blocked' | 'failed' | 'done' | 'idle';
+  /** queued: the factory's next run can take it. stopped: a run ended halfway; running it again continues. */
+  state: 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped';
+  /** The ticket's status on the board, as last synced. */
+  boardStatus: string | null;
   updatedAt: string | null;
   stale: boolean;
-  repos: { name: string; branch: string | null; pr: string | null }[];
+  repos: { name: string; branch: string | null; pr: string | null; prState: string | null; checks: string | null }[];
   budget: { tokens: number; maxTokens: number; fixRounds: number; maxFixRounds: number; blocked: boolean; reason: string | null; costUsd: number };
   events: FactoryEvent[];
   evidence: { security: string | null; compliance: string | null };
@@ -61,31 +66,19 @@ export interface UsageView {
   totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null };
   byDay: { day: string; input: number; output: number; costUsd: number }[];
   byModel: { model: string; input: number; output: number; costUsd: number }[];
-  byAgent: { agent: string; runs: number; minutes: number }[];
+  byStep: { step: string; runs: number; minutes: number; tokens: number; costUsd: number }[];
 }
 
 export interface State {
   generatedAt: string;
+  /** When the board and PRs were last copied from the tracker and GitHub, and why not since. */
+  sync: { at: string | null; error: string | null };
   project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: (Stage & { count: number; active: boolean; failed: boolean })[];
   tickets: TicketView[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
   usage: UsageView;
   feed: FactoryEvent[];
-}
-
-function jsonl<T>(file: string): T[] {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .flatMap((l) => {
-      try {
-        return [JSON.parse(l) as T];
-      } catch {
-        return [];
-      }
-    });
 }
 
 function readText(file: string): string | null {
@@ -95,43 +88,42 @@ function readText(file: string): string | null {
 const HTTP = /^https?:\/\//;
 const safeUrl = (u: string | undefined | null): string | null => (u && HTTP.test(u) ? u : null);
 
-interface MetricsLine {
+interface BoardRow {
+  id: string;
+  title: string;
+  url: string;
+  status: FactoryStatus | null;
+  status_name: string;
+  updated_at: string;
+}
+interface PrRow {
   ticket: string;
-  at: string;
-  step?: string;
-  tokens?: number;
-  result?: string;
-  costUsd?: number | null;
-  fixRounds?: number;
-  models?: Record<string, { input: number; output: number; cacheWrite: number; cacheRead: number; costUsd: number | null }>;
+  repo: string;
+  url: string;
+  state: string;
+  checks: string;
 }
 
-interface AgentLine {
-  at: string;
-  event: string;
-  agent_type: string | null;
-  agent_id: string | null;
-  ticket: string | null;
+const WAITING: readonly (Step | null)[] = ['needs-input', 'plan-review', 'in-review'];
+
+/**
+ * Where a ticket is. The factory's log says what it did last; the board says what people did
+ * since (approved the plan, moved it back, closed it), so the board wins where they differ.
+ */
+function place(step: Step | null, board: FactoryStatus | null, f: { running: boolean; blocked: boolean; answered: boolean }): Pick<TicketView, 'stage' | 'state'> {
+  const stage = STAGES.find((s) => step && s.steps.includes(step))?.id ?? null;
+  if (f.running) return { stage: stage ?? 'intake', state: 'working' };
+  if (step === 'merged' || board === 'done' || board === 'released') return { stage: 'shipped', state: 'done' };
+  if (f.blocked || step === 'blocked') return { stage, state: 'blocked' };
+  if (board === 'todo') return { stage: 'intake', state: step === 'error' ? 'failed' : 'queued' };
+  if (step === 'error') return { stage, state: 'failed' };
+  if (step === 'needs-input' && f.answered) return { stage: 'planning', state: 'queued' };
+  if (board === 'ready_for_dev' && (!step || WAITING.includes(step))) return { stage: 'build', state: 'queued' };
+  if (WAITING.includes(step)) return { stage, state: 'waiting' };
+  return { stage, state: 'stopped' };
 }
 
-interface BudgetFile {
-  fixRounds: number;
-  tokens: number;
-  blocked: boolean;
-  blockedReason: string | null;
-}
-
-function stageOf(step: Step | null): StageId | null {
-  return STAGES.find((s) => step && s.steps.includes(step))?.id ?? null;
-}
-
-function stateOf(step: Step | null, blocked: boolean, stale: boolean): TicketView['state'] {
-  if (blocked || step === 'blocked') return 'blocked';
-  if (step === 'error') return 'failed';
-  if (step === 'merged') return 'done';
-  if (step === 'needs-input' || step === 'plan-review' || step === 'in-review') return 'waiting';
-  return stale || !step ? 'idle' : 'working';
-}
+const cents = (n: number): number => Math.round(n * 100) / 100;
 
 export function collect(hub: string, now = new Date()): State {
   const p: Project | undefined = hasProject(hub) ? readProject(hub) : undefined;
@@ -142,42 +134,48 @@ export function collect(hub: string, now = new Date()): State {
   // Only this board's tickets: the logs may hold others (e.g. a ticket typed by mistake).
   const inProject = (ticket: string | null | undefined): boolean => !!p && !!ticket && (!p.keys.length || p.keys.includes(ticketKey(ticket) ?? ''));
 
-  const events = readEvents(hub)
-    .filter((e) => inProject(e.ticket))
-    .sort((a, b) => a.at.localeCompare(b.at));
-  const metrics = jsonl<MetricsLine>(path.join(factory, 'metrics.jsonl')).filter((m) => inProject(m.ticket));
-  const agents = jsonl<AgentLine>(path.join(factory, 'agents.jsonl')).filter((a) => inProject(a.ticket));
+  const db = openStore(hub);
+  const events = readEvents(hub).filter((e) => inProject(e.ticket));
+  const runs = readRuns(hub).filter((r) => inProject(r.ticket));
+  const board = (db.prepare('SELECT id, title, url, status, status_name, updated_at FROM tickets').all() as unknown as BoardRow[]).filter((t) => inProject(t.id));
+  const prs = db.prepare('SELECT ticket, repo, url, state, checks FROM prs').all() as unknown as PrRow[];
+  const meta = Object.fromEntries((db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+  const running = runningTickets(hub);
+  const budgets = createStore(hub);
   const trees = p ? listWorktrees(hub) : [];
-  const budgetDir = path.join(factory, 'budget');
-  const budgetIds = existsSync(budgetDir) ? readdirSync(budgetDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
 
-  const ids = new Set<string>([...events.map((e) => e.ticket), ...trees.map((t) => t.ticket), ...budgetIds.filter((b) => inProject(b)), ...metrics.map((m) => m.ticket)]);
+  const group = <T,>(rows: T[], key: (r: T) => string): Map<string, T[]> => Map.groupBy(rows, key);
+  const eventsOf = group(events, (e) => e.ticket);
+  const runsOf = group(runs, (r) => r.ticket);
+  const prsOf = group(prs, (r) => r.ticket);
+  const treesOf = group(trees, (t) => t.ticket);
+
+  // The board's tickets in a factory status, and every ticket the factory worked on.
+  const ids = new Set<string>([...eventsOf.keys(), ...treesOf.keys(), ...runsOf.keys(), ...board.filter((b) => b.status && b.status !== 'done' && b.status !== 'released').map((b) => b.id)]);
   const tickets: TicketView[] = [...ids].map((id) => {
-    const evs = events.filter((e) => e.ticket === id);
-    const last = evs[evs.length - 1];
-    const title = [...evs].reverse().find((e) => e.title)?.title ?? null;
-    const url = safeUrl([...evs].reverse().find((e) => e.url)?.url);
-    const prs: Record<string, string> = Object.assign({}, ...evs.map((e) => e.prs ?? {}));
-    const ticketFile = trees.find((t) => t.ticket === id) ? path.join(path.dirname(trees.find((t) => t.ticket === id)!.dir), 'ticket.json') : null;
-    const branch = ticketFile && existsSync(ticketFile) ? ((JSON.parse(readFileSync(ticketFile, 'utf8')) as { branch?: string }).branch ?? null) : null;
-    const repoNames = new Set([...trees.filter((t) => t.ticket === id).map((t) => t.repo), ...Object.keys(prs)]);
-    const b: BudgetFile | null = existsSync(path.join(budgetDir, `${id}.json`)) ? (JSON.parse(readFileSync(path.join(budgetDir, `${id}.json`), 'utf8')) as BudgetFile) : null;
-    const runs = metrics.filter((m) => m.ticket === id);
-    const cost = runs.reduce((s, m) => s + (m.costUsd ?? 0), 0);
-    const updatedAt = [last?.at, ...metrics.filter((m) => m.ticket === id).map((m) => m.at)].filter(Boolean).sort().pop() ?? null;
+    const evs = eventsOf.get(id) ?? [];
+    const last = evs.at(-1);
+    const b = board.find((x) => x.id === id);
+    const mine = runsOf.get(id) ?? [];
+    const own = treesOf.get(id) ?? [];
+    const file = own.length ? path.join(path.dirname(own[0].dir), 'ticket.json') : null;
+    const branch = file && existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as { branch?: string }).branch ?? null) : null;
+    const pr = new Map((prsOf.get(id) ?? []).map((x) => [x.repo, x]));
+    const money = budgets.read(id);
+    const updatedAt = [last?.at, mine.at(-1)?.at, b?.updated_at].filter((x) => x !== undefined).sort().at(-1) ?? null;
     const step = last?.step ?? null;
-    const stale = !!updatedAt && step !== 'merged' && now.getTime() - Date.parse(updatedAt) > STALE_HOURS * 3_600_000;
+    const at = place(step, b?.status ?? null, { running: running.has(id), blocked: money.blocked, answered: readThread(hub, id)?.status === 'resolved' });
     return {
       id,
-      title,
-      url,
+      title: b?.title ?? evs.findLast((e) => e.title)?.title ?? null,
+      url: safeUrl(b?.url ?? evs.findLast((e) => e.url)?.url),
       step,
-      stage: stageOf(step),
-      state: stateOf(step, b?.blocked ?? false, stale),
+      ...at,
+      boardStatus: b?.status_name ?? null,
       updatedAt,
-      stale,
-      repos: [...repoNames].sort().map((name) => ({ name, branch, pr: safeUrl(prs[name]) })),
-      budget: { tokens: b?.tokens ?? runs.reduce((s, m) => s + (m.tokens ?? 0), 0), maxTokens, fixRounds: b?.fixRounds ?? 0, maxFixRounds, blocked: b?.blocked ?? false, reason: b?.blockedReason ?? null, costUsd: Math.round(cost * 100) / 100 },
+      stale: !!updatedAt && at.state !== 'done' && now.getTime() - Date.parse(updatedAt) > STALE_HOURS * 3_600_000,
+      repos: [...new Set([...own.map((t) => t.repo), ...pr.keys()])].sort().map((name) => ({ name, branch, pr: safeUrl(pr.get(name)?.url), prState: pr.get(name)?.state ?? null, checks: pr.get(name)?.checks ?? null })),
+      budget: { tokens: money.tokens, maxTokens, fixRounds: money.fixRounds, maxFixRounds, blocked: money.blocked, reason: money.blockedReason, costUsd: cents(mine.reduce((n, m) => n + (m.costUsd ?? 0), 0)) },
       events: evs.slice(-30),
       evidence: { security: readText(path.join(factory, 'evidence', id, 'security.md')), compliance: readText(path.join(factory, 'evidence', id, 'compliance.md')) },
     };
@@ -193,8 +191,10 @@ export function collect(hub: string, now = new Date()): State {
   const day = (iso: string) => iso.slice(0, 10);
   const byDay = new Map<string, { day: string; input: number; output: number; costUsd: number }>();
   const byModel = new Map<string, { model: string; input: number; output: number; costUsd: number }>();
-  const totals = { runs: metrics.length, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, firstPassRate: null as number | null };
-  for (const m of metrics) {
+  const agentRuns = runs.filter((r) => r.step !== 'fix-round');
+  const byStep = new Map<string, UsageView['byStep'][number]>();
+  const totals = { runs: agentRuns.length, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, firstPassRate: null as number | null };
+  for (const m of agentRuns) {
     const d = byDay.get(day(m.at)) ?? { day: day(m.at), input: 0, output: 0, costUsd: 0 };
     for (const [model, u] of Object.entries(m.models ?? {})) {
       const x = byModel.get(model) ?? { model, input: 0, output: 0, costUsd: 0 };
@@ -212,28 +212,16 @@ export function collect(hub: string, now = new Date()): State {
     d.costUsd += m.costUsd ?? 0;
     totals.costUsd += m.costUsd ?? 0;
     byDay.set(d.day, d);
+    const x = byStep.get(m.step) ?? { step: m.step, runs: 0, minutes: 0, tokens: 0, costUsd: 0 };
+    byStep.set(m.step, { ...x, runs: x.runs + 1, minutes: x.minutes + (m.durationMs ?? 0) / 60_000, tokens: x.tokens + (m.tokens ?? 0), costUsd: x.costUsd + (m.costUsd ?? 0) });
   }
-  const reachedChecks = tickets.filter((t) => t.events.some((e) => e.step === 'review'));
+  const reachedChecks = tickets.filter((t) => eventsOf.get(t.id)?.some((e) => e.step === 'in-review'));
   if (reachedChecks.length) totals.firstPassRate = Math.round((100 * reachedChecks.filter((t) => t.budget.fixRounds === 0).length) / reachedChecks.length);
-  totals.costUsd = Math.round(totals.costUsd * 100) / 100;
-
-  const started = new Map<string, number>();
-  const byAgent = new Map<string, { agent: string; runs: number; minutes: number }>();
-  for (const a of agents) {
-    const name = a.agent_type ?? 'unknown';
-    const x = byAgent.get(name) ?? { agent: name, runs: 0, minutes: 0 };
-    if (a.event === 'SubagentStart') {
-      x.runs++;
-      if (a.agent_id) started.set(a.agent_id, Date.parse(a.at));
-    } else if (a.event === 'SubagentStop' && a.agent_id && started.has(a.agent_id)) {
-      x.minutes += (Date.parse(a.at) - started.get(a.agent_id)!) / 60_000;
-      started.delete(a.agent_id);
-    }
-    byAgent.set(name, x);
-  }
+  totals.costUsd = cents(totals.costUsd);
 
   return {
     generatedAt: now.toISOString(),
+    sync: { at: meta.synced_at ?? null, error: meta.sync_error || null },
     project: p
       ? {
           name: p.name,
@@ -253,10 +241,10 @@ export function collect(hub: string, now = new Date()): State {
       totals,
       byDay: Array.from({ length: USAGE_DAYS }, (_, i) => day(new Date(now.getTime() - (USAGE_DAYS - 1 - i) * 86_400_000).toISOString())).map((d) => {
         const x = byDay.get(d) ?? { day: d, input: 0, output: 0, costUsd: 0 };
-        return { ...x, costUsd: Math.round(x.costUsd * 100) / 100 };
+        return { ...x, costUsd: cents(x.costUsd) };
       }),
-      byModel: [...byModel.values()].map((m) => ({ ...m, costUsd: Math.round(m.costUsd * 100) / 100 })).sort((a, b) => b.input + b.output - (a.input + a.output)),
-      byAgent: [...byAgent.values()].map((a) => ({ ...a, minutes: Math.round(a.minutes) })).sort((a, b) => b.runs - a.runs),
+      byModel: [...byModel.values()].map((m) => ({ ...m, costUsd: cents(m.costUsd) })).sort((a, b) => b.input + b.output - (a.input + a.output)),
+      byStep: [...byStep.values()].map((x) => ({ ...x, minutes: Math.round(x.minutes), costUsd: cents(x.costUsd) })).sort((a, b) => b.tokens - a.tokens),
     },
     feed: events.slice(-40).reverse(),
   };

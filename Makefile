@@ -12,7 +12,7 @@ MAKEFLAGS += --no-print-directory
 
 .PHONY: help init init-clone add-repo project install lint typecheck test check \
   wt wt-clean claude pick skills-update budget budget-reset factory-update \
-  scan graph security ui ui-build connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
+  scan graph sync security ui ui-build connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -74,18 +74,20 @@ wt-clean: ## Remove a ticket's worktrees (branches kept): make wt-clean T=<ID> [
 	@if [ -f project.yaml ]; then node scripts/factory/workspace.ts wt-clean "$(T)" $(if $(FORCE),--force); else scripts/worktree/clean.sh "$(T)"; fi
 
 # ---- Working ---------------------------------------------------------------------
-claude: ## Start Claude Code in this factory, with its tracker, graph and tools: make claude [T=<ID>]
+claude: ## Start Claude Code in this factory, with its code graph and tools: make claude [T=<ID>]
 	@scripts/factory/claude.sh "$(T)"
 
-pick: ## Run /pick headless with budgets: make pick T=<TICKET-ID>
-	@test -n "$(T)" || { echo "usage: make pick T=<TICKET-ID>"; exit 2; }
-	scripts/factory/pick.sh "$(T)"
+pick: ## Take a ticket through its next step: make pick [T=<ID>] (default: the next eligible one)
+	@node scripts/factory/workflow.ts "$(T)"
 
 scan: ## Scout the repos and open their profiles as a PR on this factory: make scan [R=repo,repo]
 	@scripts/factory/scan.sh "$(R)"
 
-graph: ## Build the code graph across all the project's repos (graphify)
-	@node scripts/factory/graph.ts build
+graph: ## Update the code graph across all the project's repos (graphify; ARGS=--all rebuilds it)
+	@node scripts/factory/graph.ts build $(ARGS)
+
+sync: ## Copy the board and PR status for the Factory UI now (make ui does it every minute)
+	@node scripts/factory/sync.ts
 
 security: ## Secret scan, new dependency advisories, licenses of new deps: make security T=<ID>
 	@test -n "$(T)" || { echo "usage: make security T=<TICKET-ID>"; exit 2; }
@@ -102,7 +104,7 @@ connect: ## Add a tool as an MCP server: make connect NAME=<name> URL=<https://.
 	@test -n "$(NAME)" -a -n "$(URL)" || { echo "usage: make connect NAME=<name> URL=<https://...>"; exit 2; }
 	@node scripts/factory/connect.ts "$(NAME)" "$(URL)"
 
-doctor: ## Smoke test: tools, gh login, the project, its repos, profiles, graph
+doctor: ## Smoke test: tools, gh login, the tracker key and board, the project's repos, profiles, graph
 	@node scripts/factory/doctor.ts
 
 skills-update: ## Compare the vendored skills with upstream (ARGS="--apply" to take changes; then review the PR)

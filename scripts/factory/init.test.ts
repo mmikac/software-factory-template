@@ -1,14 +1,14 @@
 // Tests for `make init` and `make add-repo` (scripts/factory/init.ts). Run with `make test`.
 // gh and git are faked: nothing reaches GitHub.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import { getPath, loadConfig } from './config.ts';
 import { readProject } from './project.ts';
-import { DEFAULT_SETTINGS, addRepo, checkRepo, checkTools, init, interview, parseRepo, validate, type Answers, type Run } from './init.ts';
+import { DEFAULT_SETTINGS, addRepo, checkRepo, checkTools, init, interview, parseRepo, saveKeys, signIn, validate, type Answers, type Run } from './init.ts';
 
 const answers = (over: Partial<Answers> = {}): Answers => ({
   name: 'shop',
@@ -101,7 +101,6 @@ test('init writes project.yaml and .mcp.json at the root, clones every repo into
     assert.deepEqual(proj.storage, { s3: { provider: 'r2' } });
     assert.deepEqual(JSON.parse(readFileSync(path.join(f, '.mcp.json'), 'utf8')), {
       mcpServers: {
-        linear: { type: 'http', url: 'https://mcp.linear.app/mcp' },
         graph: { type: 'stdio', command: 'graphify-mcp', args: ['${FACTORY_GRAPH}'] },
       },
     });
@@ -118,14 +117,14 @@ test('init writes project.yaml and .mcp.json at the root, clones every repo into
   }
 });
 
-test('a Jira factory gets the Atlassian MCP server', () => {
+test('a Jira factory keeps its site and project; agents get no tracker server', () => {
   const f = factory();
   try {
     init(f, answers({ tracker: 'jira', jiraSite: 'acme.atlassian.net', jiraProject: 'OPS' }), { run: fakeGh().run, clone: false });
     const p = readProject(f);
     assert.deepEqual([p.board, p.keys], [{ site: 'acme.atlassian.net', project: 'OPS' }, ['OPS']]);
-    const mcp = JSON.parse(readFileSync(path.join(f, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, { url: string }> };
-    assert.equal(mcp.mcpServers.atlassian.url, 'https://mcp.atlassian.com/v2/mcp?tools=all');
+    const mcp = JSON.parse(readFileSync(path.join(f, '.mcp.json'), 'utf8')) as { mcpServers: object };
+    assert.deepEqual(Object.keys(mcp.mcpServers), ['graph']);
   } finally {
     delete process.env.FACTORY_WORKSPACE;
   }
@@ -178,5 +177,35 @@ test('interview takes any number of repos, re-asks on bad input and asks the set
     assert.deepEqual(validate(a), []);
   } finally {
     console.log = log;
+  }
+});
+
+test('signIn asks until the key works, then saves it for the owner only', async () => {
+  const f = factory();
+  const env = path.join(f, '.env');
+  writeFileSync(env, '# mine\nOTHER=1\nLINEAR_API_KEY=old\n', { mode: 0o644 });
+  const typed = ['wrong', 'right'];
+  const tried: (string | undefined)[] = [];
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (l: string) => void said.push(l);
+  const saved = process.env.LINEAR_API_KEY;
+  delete process.env.LINEAR_API_KEY;
+  try {
+    await signIn(f, async () => '', async () => typed.shift() ?? '', async (_f, _a, keys) => {
+      tried.push(keys.LINEAR_API_KEY);
+      if (keys.LINEAR_API_KEY !== 'right') throw new Error('401');
+      return ['ok'];
+    })(answers());
+    assert.deepEqual(tried, ['old', 'wrong', 'right']);
+    assert.equal(readFileSync(env, 'utf8'), '# mine\nOTHER=1\nLINEAR_API_KEY=right\n');
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.ok(!said.join().includes('right'), 'the key is never printed');
+    assert.throws(() => saveKeys(f, { LINEAR_API_KEY: 'a\nEVIL=1' }), /copy it again/);
+    await assert.rejects(signIn(f, async () => '', async () => 'x', async () => Promise.reject(new Error('401')))(answers()), /could not sign in/);
+  } finally {
+    console.log = log;
+    if (saved !== undefined) process.env.LINEAR_API_KEY = saved;
+    delete process.env.FACTORY_WORKSPACE;
   }
 });

@@ -2,7 +2,7 @@
   "//": "Type check for the hub's TypeScript (hooks, factory scripts). Node runs these files directly via type stripping, hence erasableSyntaxOnly + .ts import extensions.",
   "compilerOptions": {
     "target": "es2023",
-    "lib": ["es2023"],
+    "lib": ["es2024"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "types": ["node"],
