@@ -1,0 +1,67 @@
+# Software factory defaults (docs/factory/SPEC.md section 15). Owned by the template:
+# don't edit it in a factory (make factory-update merges new versions of it).
+# This factory's own choices go in project.yaml (written by `make init`), whose
+# `settings:` block is merged over this file (scope, budgets, git, ui, statuses...).
+# Everything marked (Phase N) is read by code that is not built yet.
+
+scope:
+  include: [active_sprint, backlog]   # Linear: active cycle + backlog-type states
+  code_only_in_active_sprint: true    # true: backlog tickets are refined only; code only in the active sprint/cycle
+
+label: claude              # eligible for the factory
+lock_label: claude-working # set on pickup, removed at the end
+blocked_label: claude-blocked  # circuit breaker fired; needs a human
+
+git:
+  branch_prefix: claude/   # ticket branches are <prefix><ticket-id>, e.g. claude/eng-123
+
+# Factory status -> board status name (default for every project). Create these on the board (SETUP.md).
+statuses:
+  todo: Todo
+  needs_input: Needs input
+  plan_review: Plan review
+  ready_for_dev: Ready for dev
+  in_progress: In progress
+  in_review: In review
+  done: Done
+  released: Released
+
+dispatcher:                # (Phase 2)
+  poll_seconds: 120
+  max_concurrency: 2       # tickets in parallel
+
+# Enforced by scripts/factory/budget.ts around every agent run.
+budgets:
+  max_turns_per_step: 60          # --max-turns of every agent run
+  max_tokens_per_ticket: 2000000  # input + output + cache-write tokens, summed over runs
+  max_fix_rounds: 3               # then: claude-blocked + Needs input + summary
+  ci_timeout_minutes: 60          # how long `make pick` waits for a PR's CI; run it again to go on
+
+ui:
+  port: 4310               # Factory UI on localhost (make ui)
+  sync_seconds: 60         # how often it copies the board and PR status
+
+quality:
+  min_changed_coverage: 80   # % on changed code (Phase 3)
+  mutation_testing: false    # (Phase 3)
+
+security:                    # make security T=<ID> (scripts/factory/security.ts)
+  licenses:                  # licenses of dependencies a ticket adds (SPDX ids)
+    allow: [MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, Unlicense, BlueOak-1.0.0, Python-2.0, MPL-2.0, CC-BY-4.0]
+    deny: [GPL, AGPL, LGPL, SSPL, EUPL, CC-BY-NC, BUSL]   # id prefixes; blocks the PR. Anything else: a human checks it
+
+review_routing:              # (Phase 2) which extra reviewers run, by changed paths
+  security: ["**/auth/**", "**/guards/**", "**/*.dto.ts", "package.json", "pnpm-lock.yaml"]
+  performance: ["**/*.repository.ts", "**/*.sql", "**/hasura/**", "**/*.resolver.ts"]
+
+# Must match the `model:` in each .claude/agents/<name>.md (make test checks it).
+models:
+  scout: sonnet
+  compliance: opus
+  advisor: opus
+  coder: sonnet
+  qa: sonnet           # (Phase 2)
+  reviewer: opus
+  performance: sonnet  # (Phase 2)
+  docs: sonnet         # (Phase 2)
+  release: sonnet      # (Phase 4)

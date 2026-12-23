@@ -1,0 +1,18 @@
+node_modules/
+tmp/
+.factory/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.worktrees/
+
+*.tsbuildinfo
+
+# personal Claude Code files (not shared)
+CLAUDE.local.md
+.claude/settings.local.json
+
+# this factory's clones of the project repos and their ticket worktrees (make init)
+/workspace/

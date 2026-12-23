@@ -1,0 +1,18 @@
+{
+  "//": "The Factory UI client (browser code). make typecheck checks it; make ui-build compiles it to .factory/ui/app.js (--noEmit false --outDir).",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "rootDir": "client",
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true
+  },
+  "include": ["client/**/*.ts"]
+}

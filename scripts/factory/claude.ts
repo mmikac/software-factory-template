@@ -1,0 +1,145 @@
+// One headless Claude Code run (docs/adr/0013): the only place the factory starts a model.
+//
+// The caller passes everything the agent needs in the prompt and gets structured data back.
+// Every run is checked against the ticket's budget first and recorded in it after, by agent
+// and step, so usage and savings can be measured. The child gets no tracker key.
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { createStore, loadBudgets, run as budget, BREAKER_EXIT, type ClaudeResult } from './budget.ts';
+import { getPath, loadConfig } from './config.ts';
+import { agentEnv } from './env.ts';
+import { graphFor } from './graph.ts';
+import { mcpFile, workspaceRoot } from './paths.ts';
+
+export interface RunResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+export type Runner = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; input: string }) => Promise<RunResult>;
+
+const realRunner: Runner = (cmd, args, { cwd, env, timeoutMs, input }) =>
+  new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString()));
+    child.stdin.on('error', () => {}); // the child may exit before reading it all; its exit code says why
+    child.stdin.end(input);
+    const timer = setTimeout(() => {
+      stderr += `\ntimed out after ${Math.round(timeoutMs / 60_000)} min`;
+      child.kill('SIGTERM');
+    }, timeoutMs);
+    const done = (status: number | null, error = ''): void => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr: stderr + error });
+    };
+    child.on('error', (e) => done(null, e.message));
+    child.on('close', (status) => done(status));
+  });
+
+export type AgentName = 'advisor' | 'coder' | 'reviewer' | 'compliance';
+
+export interface AgentRequest {
+  ticket: string;
+  /** What this run is for; usage is recorded under it. */
+  step: string;
+  agent: AgentName;
+  prompt: string;
+  /** JSON Schema of the answer. Without it the answer is text. */
+  schema?: object;
+  /** Continue this session (keeps what the agent already read). */
+  resume?: string;
+  /** Create the session under this id. */
+  sessionId?: string;
+  systemPrompt?: string;
+  /** Rules like `Bash(pnpm test:*)` this run may use without asking. */
+  allow?: string[];
+  timeoutMs?: number;
+}
+export interface AgentAnswer {
+  text: string;
+  data: unknown;
+  sessionId?: string;
+}
+export type Agent = (req: AgentRequest) => Promise<AgentAnswer>;
+
+/** The budget or the circuit breaker stopped the ticket: a human decides what happens next. */
+export class BudgetError extends Error {}
+/** The run failed. `sessionId` is set when it can be resumed. */
+export class AgentError extends Error {
+  readonly sessionId?: string;
+  constructor(message: string, sessionId?: string) {
+    super(message);
+    this.sessionId = sessionId;
+  }
+}
+
+const TIMEOUT_MS = 60 * 60_000;
+/** Largest answer one MCP call may put into a conversation, in tokens. */
+const MAX_MCP_TOKENS = '6000';
+
+type Output = ClaudeResult & { result?: string; is_error?: boolean; session_id?: string; structured_output?: unknown };
+
+/** The structured answer: Claude Code's own field, else the JSON in the text. */
+export function answerData(out: { structured_output?: unknown; result?: string }): unknown {
+  if (out.structured_output !== undefined && out.structured_output !== null) return out.structured_output;
+  const text = out.result ?? '';
+  const from = text.indexOf('{');
+  const to = text.lastIndexOf('}');
+  if (from < 0 || to < from) return undefined;
+  try {
+    return JSON.parse(text.slice(from, to + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+export function createAgent(factory: string, runner: Runner = realRunner): Agent {
+  return async (req) => {
+    const ctx = { store: createStore(factory), limits: loadBudgets(factory) };
+    const open = budget(['check', req.ticket], ctx);
+    if (open.code === BREAKER_EXIT) throw new BudgetError(open.out);
+    if (open.code !== 0) throw new Error(open.out);
+
+    const config = loadConfig(factory);
+    const model = getPath(config, `models.${req.agent}`);
+    const args = [
+      '-p',
+      '--agent', req.agent,
+      ...(model ? ['--model', String(model)] : []),
+      '--output-format', 'json',
+      '--max-turns', String(getPath(config, 'budgets.max_turns_per_step') ?? 60),
+      ...(req.agent === 'coder' ? ['--permission-mode', 'acceptEdits'] : ['--disallowedTools', 'Edit,Write,MultiEdit,NotebookEdit']),
+      ...(req.resume ? ['--resume', req.resume] : req.sessionId ? ['--session-id', req.sessionId] : []),
+      ...(req.schema ? ['--json-schema', JSON.stringify(req.schema)] : []),
+      ...(req.systemPrompt ? ['--append-system-prompt', req.systemPrompt] : []),
+      ...(req.allow?.length ? ['--allowedTools', req.allow.join(',')] : []),
+      ...(existsSync(mcpFile(factory)) ? ['--mcp-config', mcpFile(factory), '--strict-mcp-config'] : []),
+    ];
+    mkdirSync(workspaceRoot(factory), { recursive: true });
+    const env: NodeJS.ProcessEnv = {
+      ...agentEnv(),
+      FACTORY_RUN: '1', // the workflow runs the checks itself, so the Stop hook doesn't repeat them
+      FACTORY_TICKET: req.ticket,
+      FACTORY_GRAPH: graphFor(factory, req.ticket) ?? path.join(workspaceRoot(factory), '.graph', 'graph.json'),
+      MAX_MCP_OUTPUT_TOKENS: MAX_MCP_TOKENS,
+    };
+    const r = await runner('claude', args, { cwd: factory, env, timeoutMs: req.timeoutMs ?? TIMEOUT_MS, input: req.prompt });
+
+    let out: Output;
+    try {
+      out = JSON.parse(r.stdout) as Output;
+    } catch {
+      throw new AgentError(`Claude Code did not answer (exit ${r.status}): ${r.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 400) || 'no output'}`);
+    }
+    budget(['record-json', req.ticket, '-', '--step', req.step], { ...ctx, input: out });
+    if (r.status !== 0 || out.is_error) throw new AgentError(`the ${req.agent} run failed: ${String(out.result || r.stderr || `exit ${r.status}`).slice(0, 400)}`, out.session_id);
+    const data = req.schema ? answerData(out) : undefined;
+    if (req.schema && data === undefined) throw new AgentError(`the ${req.agent} did not return the data it was asked for`, out.session_id);
+    return { text: String(out.result ?? ''), data, sessionId: out.session_id };
+  };
+}

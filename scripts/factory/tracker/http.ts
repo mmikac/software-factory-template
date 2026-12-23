@@ -1,0 +1,74 @@
+// One HTTP call to a tracker's API: timeout, retries that can't repeat a write, and errors
+// that never contain the key.
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface HttpOptions {
+  fetch?: Fetch;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export class TrackerError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const TIMEOUT_MS = 20_000;
+const ATTEMPTS = 4;
+const MAX_WAIT_MS = 60_000;
+
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Sends JSON and returns the parsed answer. A rate-limited call (429) was not carried out, so
+ * it is always retried; a 5xx or a lost connection only when `readOnly`, because a write may
+ * have gone through. `limited` lets an API that reports rate limits in the body say so.
+ */
+export async function callJson<T>(
+  what: string,
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: unknown },
+  opts: HttpOptions & { readOnly: boolean; limited?: (status: number, body: unknown) => boolean },
+): Promise<T> {
+  const send = opts.fetch ?? fetch;
+  const sleep = opts.sleep ?? wait;
+  for (let attempt = 1; ; attempt++) {
+    const last = attempt === ATTEMPTS;
+    const backoff = 1000 * 2 ** (attempt - 1);
+    let res: Response;
+    let text: string;
+    try {
+      res = await send(url, {
+        method: init.method,
+        headers: { accept: 'application/json', ...(init.body !== undefined && { 'content-type': 'application/json' }), ...init.headers },
+        ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+        redirect: 'error', // never forward the key to another host
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      text = await res.text();
+    } catch (e) {
+      if (!opts.readOnly || last) throw new TrackerError(0, `${what}: no answer (${(e as Error).message})`);
+      await sleep(backoff);
+      continue;
+    }
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      body = undefined;
+    }
+    const limited = res.status === 429 || (opts.limited?.(res.status, body) ?? false);
+    if ((limited || (opts.readOnly && res.status >= 500)) && !last) {
+      const after = Number(res.headers.get('retry-after')) * 1000;
+      await sleep(Math.min(after > 0 ? after : backoff, MAX_WAIT_MS));
+      continue;
+    }
+    if (limited) throw new TrackerError(429, `${what}: rate limited; try again later`);
+    if (res.status === 401) throw new TrackerError(401, `${what}: the API key was refused. Check it in .env (SETUP.md section 3)`);
+    if (!res.ok) throw new TrackerError(res.status, `${what}: HTTP ${res.status} ${text.slice(0, 300)}`);
+    return body as T;
+  }
+}

@@ -1,0 +1,195 @@
+// The adapters against a fake API: what they send, how they map answers, how they fail.
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { agentEnv, trackerKeys } from '../env.ts';
+import { replacePlan, section, type BoardConfig, type PlanSections } from './adapter.ts';
+import { replacePlanAdf, toAdf, toMarkdown, type AdfDoc } from './adf.ts';
+import type { Fetch } from './http.ts';
+import { connect } from './index.ts';
+import { JiraAdapter } from './jira.ts';
+import { LinearAdapter } from './linear.ts';
+
+const statuses = { todo: 'Todo', needs_input: 'Needs input', plan_review: 'Plan review', ready_for_dev: 'Ready for dev', in_progress: 'In progress', in_review: 'In review', done: 'Done', released: 'Released' };
+const linearCfg: BoardConfig = { board: { team: 'SHOP' }, label: 'claude', statuses };
+const jiraCfg: BoardConfig = { board: { site: 'acme.atlassian.net', project: 'SHOP' }, label: 'claude', statuses };
+const plan: PlanSections = { Plan: 'Do it.\n\n# Data\nnone', Compliance: 'OWASP', 'Test cases': '- AC1-T1' };
+
+interface Sent {
+  method: string;
+  url: string;
+  body: Record<string, unknown>;
+  headers: Record<string, string>;
+}
+type Answer = { status?: number; body?: unknown; headers?: Record<string, string> };
+
+function api(answer: (s: Sent, n: number) => Answer | Error): { fetch: Fetch; sleep: () => Promise<void>; sent: Sent[] } {
+  const sent: Sent[] = [];
+  return {
+    sent,
+    sleep: async () => {},
+    fetch: async (url, init) => {
+      const s: Sent = { method: String(init.method), url, body: init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}, headers: init.headers as Record<string, string> };
+      sent.push(s);
+      const a = answer(s, sent.length);
+      if (a instanceof Error) throw a;
+      return new Response(a.body === undefined ? null : JSON.stringify(a.body), { status: a.status ?? 200, headers: a.headers });
+    },
+  };
+}
+
+// ---- Linear ----------------------------------------------------------------------------
+const setup = {
+  viewer: { id: 'u1', name: 'Dev' },
+  teams: { nodes: [{ id: 't1', activeCycle: { id: 'c1' }, states: { nodes: [{ id: 's1', name: 'Todo' }, { id: 's2', name: 'needs input' }] } }] },
+  issueLabels: { nodes: [{ id: 'other', name: 'claude', team: { key: 'OPS' } }, { id: 'l1', name: 'claude', team: { key: 'SHOP' } }] },
+};
+const issue = (n: number, cycle: string | null, state = 'Todo', priority = 0) => ({ priority, id: `i${n}`, identifier: `SHOP-${n}`, title: `T${n}`, url: `https://linear.app/a/SHOP-${n}`, createdAt: `2026-01-0${n}T00:00:00Z`, updatedAt: '2026-01-09T00:00:00Z', state: { name: state, type: 'unstarted' }, labels: { nodes: [{ id: 'l1', name: 'claude' }] }, cycle: cycle ? { id: cycle } : null });
+const op = (s: Sent): string => /(?:query|mutation) (\w+)/.exec(String(s.body.query))?.[1] ?? '';
+
+test('Linear: lists every page, maps status and cycle, most urgent first then oldest', async () => {
+  const f = api((s) => {
+    if (op(s) === 'Setup') return { body: { data: setup } };
+    const second = (s.body.variables as { after: string | null }).after === 'p2';
+    return { body: { data: { issues: second ? { nodes: [issue(1, null, 'NEEDS INPUT')], pageInfo: { hasNextPage: false, endCursor: null } } : { nodes: [issue(3, 'c9', 'Todo', 1), issue(2, 'c1')], pageInfo: { hasNextPage: true, endCursor: 'p2' } } } } };
+  });
+  const list = await new LinearAdapter('lin_key', linearCfg, f).listTickets();
+  assert.deepEqual(list.map((t) => [t.id, t.status, t.scope]), [['SHOP-3', 'todo', 'other'], ['SHOP-1', 'needs_input', 'backlog'], ['SHOP-2', 'todo', 'active']]);
+  assert.ok(f.sent.every((s) => s.headers.authorization === 'lin_key'));
+});
+
+test('Linear: writes the plan without touching the author\'s text, and uses this team\'s label', async () => {
+  const f = api((s) => {
+    if (op(s) === 'Setup') return { body: { data: setup } };
+    if (op(s) === 'Get') return { body: { data: { issue: { ...issue(2, 'c1'), description: '## Context\nWhy\n\n## Plan\nold', comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } };
+    if (op(s) === 'Create') return { body: { data: { issueCreate: { success: true, issue: { identifier: 'SHOP-9' } } } } };
+    return { body: { data: { issueUpdate: { success: true } } } };
+  });
+  const t = new LinearAdapter('k', linearCfg, f);
+  await t.writePlan('SHOP-2', plan);
+  const { input } = f.sent.at(-1)?.body.variables as { input: { description: string } };
+  assert.equal(section(input.description, 'Context'), 'Why');
+  assert.equal(section(input.description, 'Plan'), 'Do it.\n\n### Data\nnone', 'headings inside the plan cannot end its section');
+  assert.equal(await t.createSubTicket('SHOP-2', { title: 'Part 1', description: 'x' }), 'SHOP-9');
+  assert.deepEqual(f.sent.at(-1)?.body.variables, { input: { teamId: 't1', parentId: 'SHOP-2', assigneeId: 'u1', stateId: 's1', labelIds: ['l1'], title: 'Part 1', description: 'x' } });
+});
+
+test('Linear: check reports statuses missing on the board; GraphQL errors and refused writes fail', async () => {
+  const f = api((s) => (op(s) === 'Setup' ? { body: { data: setup } } : op(s) === 'Comment' ? { body: { data: { commentCreate: { success: false } } } } : { body: { errors: [{ message: 'nope' }] } }));
+  const t = new LinearAdapter('k', linearCfg, f);
+  const r = await t.check();
+  assert.equal(r.user, 'Dev');
+  assert.deepEqual(r.missingStatuses, ['Plan review', 'Ready for dev', 'In progress', 'In review', 'Done', 'Released']);
+  await assert.rejects(t.comment('SHOP-1', 'x'), /not carried out/);
+  await assert.rejects(t.getTicket('SHOP-1'), /Linear get: nope/);
+  await assert.rejects(t.setStatus('SHOP-1', 'done'), /no status 'Done'/);
+});
+
+test('retries: a rate limit always, a server error or lost connection only for reads', async () => {
+  const limited = api((_s, n) => (n === 1 ? { status: 400, body: { errors: [{ message: 'slow down', extensions: { code: 'RATELIMITED' } }] } } : { body: { data: { commentCreate: { success: true } } } }));
+  await new LinearAdapter('k', linearCfg, limited).comment('SHOP-1', 'x');
+  assert.equal(limited.sent.length, 2);
+  for (const failure of [{ status: 502 }, new Error('socket hang up')]) {
+    const broken = api(() => failure);
+    await assert.rejects(new LinearAdapter('secret-key', linearCfg, broken).comment('SHOP-1', 'x'), (e: Error) => !e.message.includes('secret-key'));
+    assert.equal(broken.sent.length, 1, 'a write that may have gone through is not repeated');
+  }
+  const flaky = api((_s, n) => (n < 3 ? { status: 503 } : { body: { data: setup } }));
+  assert.equal((await new LinearAdapter('k', linearCfg, flaky).check()).user, 'Dev');
+  await assert.rejects(new LinearAdapter('k', linearCfg, api(() => ({ status: 401 }))).check(), /key was refused/);
+});
+
+// ---- Jira ------------------------------------------------------------------------------
+const jiraIssue = (n: number, status = 'Todo') => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: status }, labels: ['claude'], created: `2026-01-0${n}T00:00:00.000+0100`, updated: '2026-01-09T00:00:00.000+0100' } });
+
+test('Jira: lists with sprint scope and follows nextPageToken', async () => {
+  const f = api((s) => {
+    const { jql, nextPageToken } = s.body as { jql: string; nextPageToken?: string };
+    if (/openSprints/.test(jql)) return { body: { issues: [jiraIssue(1)] } };
+    if (/sprint is EMPTY/.test(jql)) return { body: { issues: [jiraIssue(2)] } };
+    return { body: nextPageToken ? { issues: [jiraIssue(1)] } : { issues: [jiraIssue(3), jiraIssue(2)], nextPageToken: 'n' } };
+  });
+  const list = await new JiraAdapter('me@x.io', 'tok', jiraCfg, f).listTickets();
+  assert.deepEqual(list.map((t) => [t.id, t.scope]), [['SHOP-3', 'other'], ['SHOP-2', 'backlog'], ['SHOP-1', 'active']], 'in the order Jira ranks them');
+  assert.equal(list[2].url, 'https://acme.atlassian.net/browse/SHOP-1');
+  assert.ok(f.sent.every((s) => s.url === 'https://acme.atlassian.net/rest/api/3/search/jql' && s.headers.authorization === `Basic ${Buffer.from('me@x.io:tok').toString('base64')}`));
+});
+
+test('Jira: a board without sprints counts as active; other search errors are not hidden', async () => {
+  const noSprint = api((s) => (/sprint/.test(String(s.body.jql)) ? { status: 400, body: { errorMessages: ["Field 'sprint' does not exist"] } } : { body: { issues: [jiraIssue(1)] } }));
+  assert.equal((await new JiraAdapter('e', 't', jiraCfg, noSprint).listTickets())[0].scope, 'active');
+  const forbidden = api((s) => (/sprint/.test(String(s.body.jql)) ? { status: 403, body: {} } : { body: { issues: [] } }));
+  await assert.rejects(new JiraAdapter('e', 't', jiraCfg, forbidden).listTickets(), /HTTP 403/);
+});
+
+test('Jira: status changes go through the workflow, and a missing transition says so', async () => {
+  const f = api((s) => {
+    if (s.method === 'POST') return { status: 204 };
+    return s.url.endsWith('/transitions') ? { body: { transitions: [{ id: '31', to: { name: 'Plan Review' } }] } } : { body: jiraIssue(1) };
+  });
+  const t = new JiraAdapter('e', 't', jiraCfg, f);
+  await t.setStatus('SHOP-1', 'plan_review');
+  assert.deepEqual(f.sent.at(-1)?.body, { transition: { id: '31' } });
+  await assert.rejects(t.setStatus('SHOP-1', 'done'), /no transition from 'Todo' to 'Done'/);
+  const before = f.sent.length;
+  await t.setStatus('SHOP-1', 'todo');
+  assert.equal(f.sent.length, before + 1, 'already there: nothing is sent but the read');
+});
+
+test('Jira: a scoped token goes through the gateway', async () => {
+  const f = api(() => ({ status: 204 }));
+  await new JiraAdapter('e', 't', { ...jiraCfg, board: { ...jiraCfg.board, cloud_id: 'abc' } }, f).addLabel('SHOP-1', 'claude-working');
+  assert.equal(f.sent[0].url, 'https://api.atlassian.com/ex/jira/abc/rest/api/3/issue/SHOP-1');
+  assert.deepEqual(f.sent[0].body, { update: { labels: [{ add: 'claude-working' }] } });
+});
+
+test('Jira: the parent and linked tickets come with their text', async () => {
+  const linked = (n: number) => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: 'Done' } } });
+  const f = api((s) => {
+    if (s.url.includes('/comment')) return { body: { comments: [{ author: { displayName: 'Ann' }, body: toAdf('Hi **you**'), created: '2026-01-02T00:00:00.000+0000' }], total: 1 } };
+    const jql = String(s.body.jql ?? '');
+    if (jql.startsWith('key in')) return { body: { issues: [{ key: 'SHOP-8', fields: { description: toAdf('The epic') } }] } };
+    if (jql) return { body: { issues: [] } };
+    const i = jiraIssue(1);
+    return { body: { ...i, fields: { ...i.fields, description: null, parent: linked(8), issuelinks: [{ type: { inward: 'is blocked by', outward: 'blocks' }, inwardIssue: linked(7) }] } } };
+  });
+  const t = await new JiraAdapter('e', 't', jiraCfg, f).getTicket('SHOP-1');
+  assert.deepEqual(t.comments.map((c) => [c.author, c.body]), [['Ann', 'Hi **you**']]);
+  assert.deepEqual(t.related.map((r) => [r.id, r.relation, r.description]), [['SHOP-8', 'parent', 'The epic'], ['SHOP-7', 'is blocked by', '']]);
+});
+
+// ---- Text ------------------------------------------------------------------------------
+test('ADF: markdown survives the round trip', () => {
+  const md = ['## Plan', 'Use **one** `flag`, see [docs](https://x.io/a).', '- a\n   - nested\n- b', '1. first\n2. second', '```ts\nconst a = 1;\n```'].join('\n\n');
+  assert.equal(toMarkdown(toAdf(md)), md);
+});
+
+test('replacing the plan keeps every node the author wrote', () => {
+  const image = { type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1' } }] };
+  const doc: AdfDoc = { type: 'doc', version: 1, content: [...toAdf('## Context\n\nWhy').content, image, ...toAdf('## Plan\n\nold\n\n### Data\n\nold').content, ...toAdf('## Notes\n\nmine').content] };
+  const out = replacePlanAdf(doc, plan);
+  assert.ok(out.content.includes(image));
+  const md = toMarkdown(out);
+  assert.ok(!md.includes('old'));
+  assert.equal(section(md, 'Notes'), 'mine');
+  assert.match(section(md, 'Plan'), /^Do it\./);
+});
+
+test('sections: headings in code fences do not count; replacing twice changes nothing more', () => {
+  const md = '# Plan\n```\n## Compliance\n```\nx\n\n## Context\nc';
+  assert.equal(section(md, 'plan'), '```\n## Compliance\n```\nx');
+  const once = replacePlan(md, plan);
+  assert.equal(replacePlan(once, plan), once);
+  assert.equal(section(once, 'Context'), 'c');
+});
+
+test('keys: read from .env, the environment wins, and agents never get them', () => {
+  const f = mkdtempSync(path.join(tmpdir(), 'keys-'));
+  writeFileSync(path.join(f, '.env'), 'LINEAR_API_KEY="from-file"\nJIRA_EMAIL=\nOTHER=x\n');
+  assert.deepEqual(trackerKeys(f, {}), { LINEAR_API_KEY: 'from-file' });
+  assert.deepEqual(trackerKeys(f, { LINEAR_API_KEY: 'from-env' }), { LINEAR_API_KEY: 'from-env' });
+  assert.deepEqual(agentEnv({ LINEAR_API_KEY: 'k', JIRA_API_TOKEN: 't', JIRA_EMAIL: 'e', PATH: '/bin' }), { PATH: '/bin' });
+  assert.throws(() => connect('jira', { JIRA_EMAIL: 'e' }, jiraCfg), /JIRA_API_TOKEN not set/);
+});

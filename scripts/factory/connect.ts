@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// Add another tool to the factory as an MCP server (make connect NAME=<name> URL=<https://...>).
+//
+// Writes it into .mcp.json, which `make claude` loads.
+// Remote (HTTP) servers only; sign in with /mcp in `make claude` if it uses
+// OAuth. Never put a key in the URL: it would be committed. A local (stdio) server goes
+// into the same file by hand.
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mcpFile } from './paths.ts';
+
+const RESERVED = ['graph'];
+const SECRETISH = /[?&](?:api[_-]?key|key|token|secret|password|access[_-]?token)=|\/\/[^/@\s]+:[^/@\s]+@/i;
+
+export function connect(hub: string, name: string, url: string): string {
+  const file = mcpFile(hub);
+  if (!existsSync(file)) throw new Error('this factory has no .mcp.json yet. Run: make init');
+  if (!/^[a-z][a-z0-9-]{1,39}$/.test(name)) throw new Error(`name: lowercase letters, digits and dashes, e.g. sentry (got '${name}')`);
+  if (RESERVED.includes(name)) throw new Error(`'${name}' is managed by the factory (make graph)`);
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error(`not a URL: ${url}`);
+  }
+  if (u.protocol !== 'https:') throw new Error('the URL must be https');
+  if (SECRETISH.test(url)) throw new Error('the URL contains what looks like a key: it would be committed. Use the server\'s OAuth sign-in (/mcp) instead');
+  const mcp = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: Record<string, unknown> };
+  mcp.mcpServers ??= {};
+  const existed = name in mcp.mcpServers;
+  mcp.mcpServers[name] = { type: 'http', url: u.toString() };
+  writeFileSync(file, JSON.stringify(mcp, null, 2) + '\n');
+  return existed ? 'updated' : 'added';
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const [name, url] = process.argv.slice(2);
+  if (!name || !url) {
+    process.stderr.write('usage: make connect NAME=<name> URL=<https://...>\n');
+    process.exit(2);
+  }
+  try {
+    const r = connect(hub, name, url);
+    console.log(`${r} MCP server '${name}' (.mcp.json).`);
+    console.log('Next: commit the file; in make claude, run /mcp to sign in. Its tools ask for permission until you allow them.');
+  } catch (e) {
+    process.stderr.write(`connect: ${(e as Error).message}\n`);
+    process.exit(1);
+  }
+}
