@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readEvents, recordEvent } from './events.ts';
 import { prStatus } from './github.ts';
 import type { Exec } from './graph.ts';
+import { watchExec, withProgress } from './progress.ts';
 import { openStore, transaction } from './store.ts';
 import type { TrackerAdapter } from './tracker/adapter.ts';
 import { openTracker } from './tracker/index.ts';
@@ -51,7 +52,10 @@ export function noteSync(factory: string, error = '', now = new Date()): void {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   try {
-    const n = await sync(factory, openTracker(factory), realExec);
+    const n = await withProgress((p) => {
+      p.step('reading the board and the PRs');
+      return sync(factory, openTracker(factory), watchExec(realExec, p));
+    });
     noteSync(factory);
     console.log(`synced ${n.tickets} tickets, ${n.prs} open PRs`);
   } catch (e) {

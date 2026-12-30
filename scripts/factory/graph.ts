@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { contractLinks, scanContracts } from './contracts.ts';
 import { commandEnv } from './git-env.ts';
 import { mcpFile, workspaceRoot, worktreesRoot } from './paths.ts';
+import { silent, watchExec, withProgress, type Progress } from './progress.ts';
 import { readProject } from './project.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
@@ -159,15 +160,19 @@ export function graphBuiltAt(factory: string): Date | undefined {
  * commit changed are indexed again, unless `all`. A repo that can't be fetched (offline) is
  * used as it is; one that can't be indexed is left out and named in `skipped`.
  */
-export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec } = {}): GraphResult {
-  const exec = opts.exec ?? realExec;
+export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec; progress?: Progress } = {}): GraphResult {
+  const progress = opts.progress ?? silent;
+  const exec = watchExec(opts.exec ?? realExec, progress);
   if (exec('graphify', ['--help'], factory).status !== 0) throw new Error('graphify is not installed. Install it: pipx install "graphifyy[mcp]" (SETUP.md)');
   const before = readBuilt(factory);
   const commits: Record<string, string> = {};
   const updated: string[] = [];
   const skipped: string[] = [];
   const repos: { name: string; dir: string }[] = [];
-  for (const r of readProject(factory).repos) {
+  const linked = readProject(factory).repos;
+  const of = linked.length + 1; // the repos, then joining them
+  for (const [i, r] of linked.entries()) {
+    progress.step(`${r.name}: code graph`, { n: i + 1, of });
     const dir = path.join(workspaceRoot(factory), r.name);
     if (!existsSync(path.join(dir, '.git'))) {
       skipped.push(`${r.name} (no clone: make init-clone)`);
@@ -194,6 +199,7 @@ export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec }
   const same = before && Object.keys(before.commits).sort().join() === Object.keys(commits).sort().join();
   let summary = 'already up to date';
   if (updated.length || !same) {
+    progress.step('linking the repos', { n: of, of });
     const n = assemble(repos, file, exec);
     summary = `${repos.length} repos, ${n.nodes} nodes, ${n.links} links, ${n.contracts} of them calls between repos`;
   }
@@ -228,7 +234,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.stderr.write('usage: graph.ts build | ensure\n');
       process.exit(2);
     }
-    const r = buildGraph(factory, { all: cmd === 'build' });
+    const r = await withProgress((progress) => buildGraph(factory, { all: cmd === 'build', progress }));
     console.log(`graph: ${r.summary}${r.updated.length ? ` (indexed ${r.updated.join(', ')})` : ''} -> ${r.file}`);
     for (const s of r.skipped) console.log(`  warning: ${s}`);
   } catch (e) {

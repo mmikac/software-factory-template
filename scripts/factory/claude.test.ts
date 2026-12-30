@@ -1,6 +1,6 @@
 // One agent run (claude.ts): what Claude Code is started with, and how its answers and failures are read.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -16,7 +16,14 @@ function factory(tokens = 1000): string {
 type Call = { args: string[]; env: NodeJS.ProcessEnv; input: string };
 function fake(out: unknown, status = 0): { run: Runner; calls: Call[] } {
   const calls: Call[] = [];
-  return { calls, run: async (_c, args, o) => (calls.push({ args, env: o.env, input: o.input }), { status, stdout: typeof out === 'string' ? out : JSON.stringify(out), stderr: 'boom' }) };
+  return { calls, run: async (_c, args, o) => {
+    calls.push({ args, env: o.env, input: o.input });
+    o.onLine('{"type":"system","subtype":"init"}');
+    o.onLine('{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep","input":{"pattern":"orders"}}]}}');
+    if (typeof out === 'string') o.onLine(out);
+    else o.onLine(JSON.stringify({ type: 'result', ...(out as object) }));
+    return { status, stderr: 'boom' };
+  } };
 }
 const flag = (c: Call, name: string): string => c.args[c.args.indexOf(name) + 1];
 
@@ -39,6 +46,34 @@ test('a run gets its model, limits and tools, the prompt on stdin, and no tracke
   } finally {
     if (saved === undefined) delete process.env.LINEAR_API_KEY;
     else process.env.LINEAR_API_KEY = saved;
+  }
+});
+
+test('while it runs, the agent says what it does', async () => {
+  const heard: string[] = [];
+  await createAgent(factory(), fake({ result: 'x' }).run, (a) => heard.push(a))({ ticket: 'SHOP-1', step: 'plan', agent: 'advisor', prompt: 'p' });
+  assert.deepEqual(heard, ['Grep orders']);
+});
+
+test('the real process: its lines arrive one by one, and the whole answer is read', async () => {
+  const f = factory();
+  const bin = path.join(f, 'bin');
+  mkdirSync(bin);
+  // Text longer than one read, with characters of several bytes that a read may cut in two.
+  const long = 'čšž€'.repeat(60_000);
+  writeFileSync(path.join(f, 'out'), `{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]}}\n${JSON.stringify({ type: 'result', result: long, session_id: 's' })}`);
+  writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncat > "${f}/in"\ncat "${f}/out"\n`);
+  chmodSync(path.join(bin, 'claude'), 0o755);
+  const old = process.env.PATH;
+  process.env.PATH = `${bin}:${old}`;
+  try {
+    const heard: string[] = [];
+    const a = await createAgent(f, undefined, (x) => heard.push(x))({ ticket: 'SHOP-1', step: 'plan', agent: 'advisor', prompt: 'the plan' });
+    assert.ok(a.text === long, 'nothing is lost or garbled');
+    assert.deepEqual(heard, ['writing']);
+    assert.equal(readFileSync(path.join(f, 'in'), 'utf8'), 'the plan');
+  } finally {
+    process.env.PATH = old;
   }
 });
 

@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from './config.ts';
+import { watchExec, withProgress } from './progress.ts';
 import { readProject } from './project.ts';
 import { hasWork, listWorktrees, type Exec } from './workspace.ts';
 
@@ -343,7 +344,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   try {
-    const r = securityCheck(hub, ticket);
+    const r = await withProgress((p) => {
+      p.step(`security checks for ${ticket.toUpperCase()}`);
+      return securityCheck(hub, ticket, watchExec(realExec, p));
+    });
     const dir = saveEvidence(hub, r);
     process.stdout.write(toMarkdown(r));
     console.log(`\nEvidence: ${path.relative(hub, dir)}/security.{json,md}`);

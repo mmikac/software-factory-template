@@ -366,6 +366,7 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 | Target | Does |
 |---|---|
 | `init` | Everything the factory needs, once: tools, tracker, board and key, every repo; clones the repos. The other settings are in the Factory UI |
+| *(all slow ones)* | Show a live progress line on stderr: step, count, time and current activity, for agents from Claude Code's streamed output (`scripts/factory/progress.ts`) |
 | `reset` | Start over: deletes the project, its clones and the factory's history after asking; keeps the tracker key unless `KEY=1`. Refuses while a run is active or work was never pushed (`FORCE=1`). Humans only |
 | `add-repo REPO=<owner/name> ROLE=<role>` / `init-clone` / `project` | Link one more repo / clone missing repos again / show the project |
 | `factory-update [TEMPLATE=<url>]` | Merge the template's changes on a new branch, keep the factory's files, `make check`; you open the PR |

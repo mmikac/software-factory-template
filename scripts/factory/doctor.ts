@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { graphBuiltAt, graphFile } from './graph.ts';
 import { mcpFile, workspaceRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
+import { watchExec, withProgress } from './progress.ts';
 import { NOT_SET_UP, hasProject, readProject } from './project.ts';
 import type { TrackerAdapter } from './tracker/adapter.ts';
 import { openTracker } from './tracker/index.ts';
@@ -94,7 +95,10 @@ export async function doctor(hub: string, exec: Exec = realExec, tracker = () =>
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const { checks, ok } = await doctor(hub);
+  const { checks, ok } = await withProgress((p) => {
+    p.step('checking the laptop, the board and the repos');
+    return doctor(hub, watchExec(realExec, p));
+  });
   const mark: Record<Level, string> = { ok: '  ok  ', warn: ' warn ', fail: ' FAIL ' };
   for (const c of checks) console.log(`${mark[c.level]} ${c.what}${c.fix ? `\n         -> ${c.fix}` : ''}`);
   const n = (l: Level) => checks.filter((c) => c.level === l).length;

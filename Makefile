@@ -68,9 +68,11 @@ check: $(DEPS) ## The factory's own checks: lint, typecheck, test. With T=<ID>: 
 ifneq ($(T),)
 	@node scripts/factory/workspace.ts check "$(T)"
 else
-	@echo "== check =="
+	@echo "== check 1/3: lint =="
 	$(MAKE) lint
+	@echo "== check 2/3: types =="
 	$(MAKE) typecheck
+	@echo "== check 3/3: tests (one dot each) =="
 	$(MAKE) test
 	@echo "== check passed =="
 endif
@@ -108,6 +110,7 @@ security: $(DEPS) ## Secret scan, new dependency advisories, licenses of new dep
 
 ui-build: $(DEPS) ## Compile the Factory UI client to .factory/ui/app.js
 	@scripts/check/node-version.sh
+	@echo "Compiling the Factory UI..."
 	@pnpm exec tsc -p tools/factory-ui/tsconfig.json --noEmit false --outDir .factory/ui
 
 ui: ui-build ## The Factory UI on http://localhost:<ui.port>: the floor, what needs you, the question chat

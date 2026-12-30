@@ -9,6 +9,7 @@ import { after, beforeEach, test } from 'node:test';
 import { readThread, writeThread } from './chat.ts';
 import type { AgentRequest } from './claude.ts';
 import { readEvents } from './events.ts';
+import { silent } from './progress.ts';
 import type { Advice, ComplianceResult, Review } from './prompts.ts';
 import { lock } from './store.ts';
 import { replacePlan, type FactoryStatus, type PlanSections, type TicketDetail, type TrackerAdapter } from './tracker/adapter.ts';
@@ -118,13 +119,14 @@ interface World {
   runs: AgentRequest[];
   gh: string[][];
   checks: number;
+  steps: string[];
   pick: (id?: string) => Promise<Outcome>;
 }
 
 /** `answers` are used in order, one per agent run; a function runs first (e.g. commits code). */
 function world(t: TicketDetail, answers: unknown[], opts: { ci?: ('pass' | 'fail')[]; check?: () => boolean; pr?: Record<string, unknown> } = {}): World {
   const board = new Board(t);
-  const w: World = { board, runs: [], gh: [], checks: 0, pick: async () => ({ ticket: '', state: 'nothing', message: '' }) };
+  const w: World = { board, runs: [], gh: [], checks: 0, steps: [], pick: async () => ({ ticket: '', state: 'nothing', message: '' }) };
   const prs = new Set<string>();
   const ci = [...(opts.ci ?? [])];
   const deps: Deps = {
@@ -158,7 +160,7 @@ function world(t: TicketDetail, answers: unknown[], opts: { ci?: ('pass' | 'fail
       w.checks++;
       return (opts.check?.() ?? true) ? { status: 0, out: 'ok' } : { status: 1, out: 'lint: no-unused' };
     },
-    log: () => {},
+    progress: { ...silent, step: (label, at) => void w.steps.push(`${at?.n ?? '-'} ${label}`) },
     sleep: async () => {},
   };
   w.pick = (id = 'SHOP-1') => new Workflow(factory, deps).pick(id || undefined);
@@ -237,6 +239,7 @@ test('Ready for dev: code, checks, review, PR and CI, without a compliance run f
   const body = readFileSync(path.join(factory, '.factory', 'runs', 'pr-SHOP-1-api.md'), 'utf8');
   for (const part of ['## Plan', '- `npm test`: passed', 'no separate compliance review was run', 'Security checks']) assert.ok(body.includes(part), part);
   assert.deepEqual(readEvents(factory).at(-1)?.prs, { api: 'https://github.com/acme/api/pull/1' });
+  assert.deepEqual(w.steps, ['1 SHOP-1: writing tests and code (coder)', '2 SHOP-1: running the checks', '3 SHOP-1: reviewing (reviewer)', '5 SHOP-1: opening the PRs', '6 SHOP-1: waiting for CI']);
 });
 
 test('problems found by code go to the coder\'s same session, before any reviewer is paid', async () => {

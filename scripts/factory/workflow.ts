@@ -27,6 +27,7 @@ import { recordEvent, type FactoryEvent } from './events.ts';
 import { createPr, failureLog, findPr, prStatus, reviewFeedback, updatePr } from './github.ts';
 import { buildGraph, buildTicketGraph, graphFor, readGraph, ticketGraphFile, type Exec } from './graph.ts';
 import { readProfile } from './profile.ts';
+import { silent, watchExec, watchShell, withProgress, type Progress } from './progress.ts';
 import { checkTicket, readProject, type Project } from './project.ts';
 import * as prompt from './prompts.ts';
 import { saveEvidence, securityCheck, toMarkdown } from './security.ts';
@@ -40,7 +41,7 @@ export interface Deps {
   agent: Agent;
   exec: Exec;
   shell: Shell;
-  log: (line: string) => void;
+  progress: Progress;
   sleep: (ms: number) => Promise<void>;
 }
 
@@ -56,6 +57,18 @@ export const SIGNATURE = '_Posted by the factory._';
 const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'go.sum', 'Cargo.lock', 'poetry.lock', 'uv.lock', 'composer.lock', 'Gemfile.lock'];
 const SENSITIVE = /(^|[/_.-])(auth|authn|authz|oauth|login|session|password|permission|role|guard|policy|policies|token|secret|crypto|payment|billing|invoice|webhook|upload|migration|migrations|metadata|personal|profile|user|users|patient)s?([/_.-]|$)|\.sql$|^\.github\/workflows\/|(^|\/)(Dockerfile|package\.json|go\.mod|Cargo\.toml|pyproject\.toml|requirements[^/]*\.txt)$/i;
 const POLL_MS = 30_000;
+/** The steps people wait for, in words; building a ticket has six of them. */
+const BUILD_STEPS = 6;
+const WAITING_FOR: Partial<Record<FactoryEvent['step'], { label: string; n?: number }>> = {
+  triage: { label: 'reading the ticket' },
+  plan: { label: 'planning (advisor)' },
+  code: { label: 'writing tests and code (coder)', n: 1 },
+  checks: { label: 'running the checks', n: 2 },
+  review: { label: 'reviewing (reviewer)', n: 3 },
+  compliance: { label: 'checking compliance', n: 4 },
+  pr: { label: 'opening the PRs', n: 5 },
+  ci: { label: 'waiting for CI', n: 6 },
+};
 
 /** A reason to end the run that is not a failure: something a human does or decides. */
 class Stop extends Error {}
@@ -234,9 +247,9 @@ export class Workflow {
   private refreshGraph(ticket?: string): void {
     try {
       if (ticket) buildTicketGraph(this.factory, ticket, this.d.exec);
-      else for (const s of buildGraph(this.factory, { exec: this.d.exec }).skipped) this.d.log(`graph: ${s}`);
+      else for (const s of buildGraph(this.factory, { exec: this.d.exec }).skipped) this.d.progress.log(`graph: ${s}`);
     } catch (e) {
-      this.d.log(`graph: ${(e as Error).message} (agents search the code instead)`);
+      this.d.progress.log(`graph: ${(e as Error).message} (agents search the code instead)`);
     }
   }
 
@@ -260,7 +273,7 @@ export class Workflow {
     await this.d.tracker.setStatus(t.id, 'in_progress');
     this.event(t, 'code');
     const trees = createWorktrees(this.factory, t.id, plan.repos, this.d.exec, this.d.shell, t);
-    for (const w of trees.setupWarnings) this.d.log(w);
+    for (const w of trees.setupWarnings) this.d.progress.log(w);
     const work: prompt.Work = { ticket: t.id, title: t.title, acs: prompt.criteria(t.description), plan, repos: repoInfos(this.factory, this.project, plan.repos, trees.dir), compliance: this.project.compliance, storage: this.project.storage };
 
     if (!getCheckpoint(this.factory, t.id, 'coded')) {
@@ -275,7 +288,7 @@ export class Workflow {
       const problem = (await this.verify(t, work)) ?? (await this.ship(t, work));
       if (!problem) break;
       if ('state' in problem) return problem;
-      this.d.log(`${problem.step}: ${problem.summary}`);
+      this.d.progress.log(`${problem.step}: ${problem.summary}`);
       const round = budget(['fix-round', t.id, '--reason', `${problem.step}: ${problem.summary}`.slice(0, 200)], this.budgetCtx());
       if (round.code === BREAKER_EXIT) return this.block(t, round.out, problem);
       this.event(t, 'code', { note: `fixing: ${problem.summary}` });
@@ -300,7 +313,7 @@ export class Workflow {
         return;
       } catch (e) {
         if (!(e instanceof AgentError) || e.sessionId) throw e;
-        this.d.log('the coder\'s session is gone; starting a new one');
+        this.d.progress.log('the coder\'s session is gone; starting a new one');
       }
       if (getCheckpoint(this.factory, t.id, 'coded')) text = `${prompt.coderPrompt(work, '', [])}\n\nThe plan is already implemented in the worktrees. ${text}`;
     }
@@ -485,10 +498,11 @@ export class Workflow {
         if (current && s.checks === 'failed') return { step: 'CI', summary: `CI fails in ${r.name}: ${s.failed.map((f) => f.name).join(', ')}`, detail: failureLog(this.d.exec, slug(r.name), s.failed, r.dir) };
         if (current && s.checks === 'passed') break;
         if (current && s.checks === 'none' && i >= 4) {
-          this.d.log(`${r.name}: no CI ran on ${url}; check it yourself before merging`);
+          this.d.progress.log(`${r.name}: no CI ran on ${url}; check it yourself before merging`);
           break;
         }
         if (i >= deadline) throw new Stop(`CI of ${url} is still running. Run make pick T=${t.id} again when it is done`);
+        this.d.progress.detail(`${r.name}: ${s.checks === 'none' ? 'no checks yet' : s.checks}, looking again every ${POLL_MS / 1000}s`);
         await this.d.sleep(POLL_MS);
       }
     }
@@ -521,7 +535,7 @@ export class Workflow {
       try {
         removeWorktrees(this.factory, t.id, false, this.d.exec);
       } catch (e) {
-        this.d.log((e as Error).message);
+        this.d.progress.log((e as Error).message);
       }
       return { ticket: t.id, state: 'done', message: `merged. Move it to ${this.status('done')} if your tracker didn't` };
     }
@@ -546,7 +560,8 @@ export class Workflow {
   }
 
   private event(t: Ticket, step: FactoryEvent['step'], more: Pick<FactoryEvent, 'note' | 'prs'> = {}): void {
-    this.d.log(`${t.id}: ${step}${more.note ? ` (${more.note})` : ''}`);
+    const w = WAITING_FOR[step];
+    if (w) this.d.progress.step(`${t.id}: ${w.label}`, w.n ? { n: w.n, of: BUILD_STEPS } : undefined);
     recordEvent(this.factory, { ticket: t.id, step, title: t.title, url: t.url, ...more });
   }
 
@@ -574,14 +589,26 @@ export class Workflow {
   }
 }
 
-export function realDeps(factory: string, log: (line: string) => void): Deps {
-  return { tracker: openTracker(factory), agent: createAgent(factory), exec: realExec, shell: realShell, log, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+export function realDeps(factory: string, progress: Progress = silent): Deps {
+  const run = createAgent(factory, undefined, (what) => progress.activity(what));
+  const agent: Agent = async (req) => {
+    progress.activity('starting');
+    try {
+      return await run(req);
+    } finally {
+      progress.detail('');
+    }
+  };
+  return { tracker: openTracker(factory), agent, exec: watchExec(realExec, progress), shell: watchShell(realShell, progress), progress, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   try {
-    const o = await new Workflow(factory, realDeps(factory, (l) => console.log(`  ${l}`))).pick(process.argv[2] || undefined);
+    const o = await withProgress((p) => {
+      p.step('reading the board');
+      return new Workflow(factory, realDeps(factory, p)).pick(process.argv[2] || undefined);
+    });
     console.log(`${o.ticket ? `${o.ticket}: ` : ''}${o.message}`);
     process.exit(o.state === 'blocked' ? BREAKER_EXIT : 0);
   } catch (e) {

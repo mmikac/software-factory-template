@@ -31,6 +31,7 @@ import { trackerKeys, type TrackerKeys } from './env.ts';
 import { commandEnv } from './git-env.ts';
 import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
+import { silent, withProgress, type Progress } from './progress.ts';
 import { DEFAULT_STORAGE, ROLES, readProject, roleOf, type RepoLink, type Tracker } from './project.ts';
 import { applySettings, checkSettings, defaultsOf } from './settings.ts';
 import type { BoardConfig, FactoryStatus } from './tracker/adapter.ts';
@@ -59,12 +60,11 @@ export interface Answers {
 
 const NEXT = 'Link another repo: make add-repo REPO=owner/name ROLE=api. Change settings: make ui. Start over: make reset';
 
-export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
+export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string; stderr?: string };
 
 const realRun: Run = (cmd, args) => {
-  // git's own message says why a clone failed.
-  const r = spawnSync(cmd, args, { env: commandEnv(cmd), encoding: 'utf8', stdio: ['ignore', 'pipe', cmd === 'git' ? 'inherit' : 'pipe'] });
-  return { status: r.error ? null : r.status, stdout: (r.stdout ?? '').trim() };
+  const r = spawnSync(cmd, args, { env: commandEnv(cmd), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return { status: r.error ? null : r.status, stdout: (r.stdout ?? '').trim(), stderr: r.error?.message ?? r.stderr.trim() };
 };
 
 // ---- Pure parts (tested in init.test.ts) -----------------------------------------
@@ -211,14 +211,15 @@ export function saveKeys(factory: string, keys: TrackerKeys): void {
   chmodSync(file, 0o600); // mode only applies to a new file
 }
 
-function cloneAll(factory: string, links: RepoLink[], run: Run): void {
+function cloneAll(factory: string, links: RepoLink[], run: Run, progress: Progress = silent): void {
   const ws = workspaceRoot(factory);
   mkdirSync(ws, { recursive: true });
-  for (const l of links) {
+  for (const [i, l] of links.entries()) {
     const target = path.join(ws, l.name);
     if (existsSync(target)) continue;
+    progress.step(`cloning ${l.name}`, { n: i + 1, of: links.length });
     const r = run('git', ['clone', '--quiet', l.url, target]);
-    if (r.status !== 0) throw new Error(`git clone ${l.url} failed; project.yaml is written, run make init-clone to retry`);
+    if (r.status !== 0) throw new Error(`git clone ${l.url} failed; project.yaml is written, run make init-clone to retry\n${r.stderr ?? ''}`.trimEnd());
   }
 }
 
@@ -228,7 +229,7 @@ export interface Result {
 }
 
 /** Checks, writes and clones. Throws with a readable message on any problem; writes nothing then. */
-export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boolean; checks?: RepoCheck[] } = {}): Result {
+export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boolean; checks?: RepoCheck[]; progress?: Progress } = {}): Result {
   const run = opts.run ?? realRun;
   if (existsSync(projectFile(factory))) {
     throw new Error(`this factory is already set up (project.yaml exists). ${NEXT}`);
@@ -243,12 +244,12 @@ export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boo
   writeFileSync(mcpFile(factory), mcpJson());
   mkdirSync(profilesDir(factory), { recursive: true });
   writeFileSync(path.join(profilesDir(factory), '.gitkeep'), '');
-  if (opts.clone !== false) cloneAll(factory, checks.map((c) => c.link), run);
+  if (opts.clone !== false) cloneAll(factory, checks.map((c) => c.link), run, opts.progress);
   return { workspace: workspaceRoot(factory), repos: checks };
 }
 
 /** Links one more repo: checks it, adds it to project.yaml (keeping comments) and clones it. */
-export function addRepo(factory: string, answer: RepoAnswer, opts: { run?: Run; clone?: boolean } = {}): RepoCheck {
+export function addRepo(factory: string, answer: RepoAnswer, opts: { run?: Run; clone?: boolean; progress?: Progress } = {}): RepoCheck {
   const run = opts.run ?? realRun;
   const p = readProject(factory);
   const errors = validateRepos([answer], p.repos.map((r) => r.name));
@@ -258,7 +259,7 @@ export function addRepo(factory: string, answer: RepoAnswer, opts: { run?: Run; 
   const doc = parseDocument(readFileSync(projectFile(factory), 'utf8'));
   doc.addIn(['repos'], doc.createNode(check.link));
   writeFileSync(projectFile(factory), doc.toString());
-  if (opts.clone !== false) cloneAll(factory, [check.link], run);
+  if (opts.clone !== false) cloneAll(factory, [check.link], run, opts.progress);
   return check;
 }
 
@@ -328,6 +329,7 @@ export function signIn(factory: string, ask: Ask, askSecret: (q: string) => Prom
           keys = { JIRA_EMAIL: await ask('The email you sign in to Jira with', ''), JIRA_API_TOKEN: await askSecret('JIRA_API_TOKEN') };
         }
       }
+      console.log(`  signing in to ${a.tracker === 'jira' ? 'Jira' : 'Linear'}...`);
       try {
         for (const line of await check(factory, a, keys)) console.log(line);
         saveKeys(factory, keys);
@@ -383,6 +385,7 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
       continue;
     }
     const role = await choose(ask, '  Type', ROLES, 'api', roleOf);
+    console.log('  checking it on GitHub...');
     const check = checkRepo({ url, role }, run);
     if (!check.reachable) {
       console.log(`  can't reach ${url} with your gh login (gh auth status; is the name right?)`);
@@ -418,14 +421,15 @@ async function main(): Promise<void> {
   if (args[0] === 'add-repo') {
     const url = flag(args, '--repo') ?? '';
     const role = flag(args, '--role') ?? 'api';
-    const c = addRepo(factory, { url, role }, { clone });
+    const c = await withProgress((progress) => addRepo(factory, { url, role }, { clone, progress }));
     console.log(`Linked ${c.link.owner}/${c.link.repo} (${c.link.role}), default branch ${c.link.default_branch}.`);
     for (const w of c.warnings) console.log(`  warning: ${w}`);
     console.log('Next: make scan R=' + c.link.name + ' (its profile), then make graph.');
     return;
   }
   if (args[0] === 'clone') {
-    cloneAll(factory, readProject(factory).repos, realRun);
+    const { repos } = readProject(factory);
+    await withProgress((progress) => cloneAll(factory, repos, realRun, progress));
     console.log(`Repos cloned into ${workspaceRoot(factory)}.`);
     return;
   }
@@ -473,7 +477,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const res = init(factory, answers, { clone, checks });
+  const res = await withProgress((progress) => init(factory, answers, { clone, checks, progress }));
   console.log(`\nFactory set up for ${answers.name}.`);
   console.log('  project.yaml and .mcp.json written (commit them: they are this factory\'s setup)');
   console.log(`  repos in ${res.workspace}${clone ? '' : ' (not cloned: --no-clone; run make init-clone)'}`);

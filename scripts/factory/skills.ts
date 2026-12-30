@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withProgress, type Progress } from './progress.ts';
 
 export interface Source {
   /** GitHub owner/name. */
@@ -129,12 +130,14 @@ function git(args: string[], cwd: string): string {
   return r.stdout.trim();
 }
 
-function update(hub: string, only: string | undefined, apply: boolean): void {
+function update(hub: string, only: string | undefined, apply: boolean, p: Progress): void {
   const lock = readLock(hub);
   const sources = Object.keys(lock.sources).filter((s) => !only || s === only);
   if (!sources.length) throw new Error(`unknown source ${only}; sources: ${Object.keys(lock.sources).join(', ')}`);
   const tmp = path.join(hub, '.factory', 'tmp', 'skills');
-  for (const source of sources) {
+  const say = (text: string): void => text.split('\n').forEach((l) => p.log(l));
+  for (const [i, source] of sources.entries()) {
+    p.step(`${source}: comparing with upstream`, { n: i + 1, of: sources.length });
     const s = lock.sources[source];
     const clone = path.join(tmp, source);
     rmSync(clone, { recursive: true, force: true });
@@ -142,17 +145,17 @@ function update(hub: string, only: string | undefined, apply: boolean): void {
     git(['clone', '-q', '--depth', '1', `https://github.com/${s.repo}.git`, clone], hub);
     const head = git(['rev-parse', 'HEAD'], clone);
     if (head === s.commit) {
-      console.log(`${source}: up to date (${head.slice(0, 7)})`);
+      say(`${source}: up to date (${head.slice(0, 7)})`);
       continue;
     }
-    console.log(`${source}: ${s.commit.slice(0, 7)} -> ${head.slice(0, 7)} (https://github.com/${s.repo}/compare/${s.commit}...${head})`);
+    say(`${source}: ${s.commit.slice(0, 7)} -> ${head.slice(0, 7)} (https://github.com/${s.repo}/compare/${s.commit}...${head})`);
     for (const k of lock.skills.filter((x) => x.source === source)) {
       const d = spawnSync('git', ['diff', '--no-index', '--stat', path.join(hub, '.claude', 'skills', k.name), path.join(clone, k.path)], { encoding: 'utf8' });
-      console.log(d.stdout.trim() ? `  ${k.name}:\n${d.stdout.trimEnd()}` : `  ${k.name}: no change`);
+      say(d.stdout.trim() ? `  ${k.name}:\n${d.stdout.trimEnd()}` : `  ${k.name}: no change`);
     }
-    if (apply) console.log(`  applied: ${applySource(hub, source, clone, head).join(', ')}. Read the diff, then commit it as a reviewed PR.`);
+    if (apply) say(`  applied: ${applySource(hub, source, clone, head).join(', ')}. Read the diff, then commit it as a reviewed PR.`);
   }
-  if (!apply) console.log('\nTo take the changes: make skills-update ARGS="--apply" (then review the diff in a PR).');
+  if (!apply) say('\nTo take the changes: make skills-update ARGS="--apply" (then review the diff in a PR).');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -166,7 +169,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (problems.length) process.exit(1);
       console.log(`skills: ${readLock(hub).skills.length} vendored skills match ${LOCK}`);
     } else if (cmd === 'update') {
-      update(hub, args[0], rest.includes('--apply'));
+      await withProgress((p) => update(hub, args[0], rest.includes('--apply'), p));
     } else if (cmd === 'apply' && args.length === 2) {
       const commit = git(['rev-parse', 'HEAD'], args[1]);
       console.log(`vendored ${applySource(hub, args[0], path.resolve(args[1]), commit).join(', ')} at ${commit.slice(0, 7)}`);

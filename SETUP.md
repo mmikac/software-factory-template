@@ -56,6 +56,15 @@ It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login
 - **docs** (or `documentation`): the advisor plans an update here when a ticket changes something the docs describe. A docs repo may have no check commands (`check: []` in its profile), and a ticket that changes only docs needs no automated tests; the review still runs.
 - **database** (or `db`): schema changes, migrations and Hasura metadata go here, and every change except a documentation page also gets the compliance review.
 
+**Is it still running?** Every command that can take a while shows a live line:
+
+```
+✓ shop-web: code graph 0:12
+⠹ [███░░░░░░░] 2/6  1:42  shop-api: code graph · indexing shop-api
+```
+
+It has the step, how many there are, the time in this step and what it is doing. The bar counts finished steps, so it can stand still during a long one while the time and the spinner go on. For agents (`make scan`, `make pick`) it shows what the agent does, and after 30 seconds without news also `nothing new for 0:45`. A few minutes of that is normal while a model thinks; if it goes on much longer, stop it with Ctrl-C and run the same command again: `make pick` continues where it was, `make scan` starts over. In CI or a pipe you get one plain line per step.
+
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
   To change a repo's type, edit its `role` in `project.yaml`;

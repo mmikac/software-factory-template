@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandEnv } from './git-env.ts';
+import { watchExec, withProgress } from './progress.ts';
 import { branchPrefix } from './workspace.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
@@ -160,7 +161,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const args = process.argv.slice(2);
   try {
-    const r = factoryUpdate(factory, { template: flag(args, '--template'), branch: flag(args, '--branch'), check: !args.includes('--no-check') });
+    const r = await withProgress((p) => {
+      p.step('updating from the template');
+      return factoryUpdate(factory, { template: flag(args, '--template'), branch: flag(args, '--branch'), check: !args.includes('--no-check'), exec: watchExec(realExec, p) });
+    });
     if (r.unrelated) console.log('note: first update of a factory made from "Use this template": the template won where a file differed; review the PR diff.');
     if (r.kept?.length) console.log(`kept this factory's: ${r.kept.join(', ')}`);
     console.log(r.message);

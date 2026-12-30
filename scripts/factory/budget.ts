@@ -87,7 +87,7 @@ export interface RunResult {
   out: string;
 }
 
-/** Shape of `claude -p --output-format json` that we read. */
+/** Shape of a `claude -p` result (json, or the last line of stream-json) that we read. */
 export interface ClaudeResult {
   subtype?: string;
   is_error?: boolean;

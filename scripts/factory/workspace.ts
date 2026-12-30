@@ -21,6 +21,7 @@ import { agentEnv } from './env.ts';
 import { commandEnv } from './git-env.ts';
 import { workspaceRoot, worktreesRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
+import { watchExec, watchShell, withProgress } from './progress.ts';
 import { checkTicket, readProject, type Project, type RepoLink } from './project.ts';
 import { openStore } from './store.ts';
 import type { Ticket } from './tracker/adapter.ts';
@@ -225,8 +226,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [cmd, ticket, ...rest] = process.argv.slice(2);
   try {
     if (cmd === 'wt' && ticket) {
-      const about = await openTracker(hub).getTicket(ticket.toUpperCase());
-      const r = createWorktrees(hub, ticket, (rest[0] ?? '').split(',').filter(Boolean), undefined, undefined, about);
+      const r = await withProgress(async (p) => {
+        p.step(`worktrees for ${ticket.toUpperCase()}`);
+        const about = await openTracker(hub).getTicket(ticket.toUpperCase());
+        return createWorktrees(hub, ticket, (rest[0] ?? '').split(',').filter(Boolean), watchExec(realExec, p), watchShell(realShell, p), about);
+      });
       console.log(`Ticket ${ticket.toUpperCase()}, branch ${r.branch}`);
       for (const n of r.created) console.log(`  created  ${path.join(r.dir, n)}`);
       for (const n of r.existing) console.log(`  exists   ${path.join(r.dir, n)}`);
@@ -235,7 +239,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const removed = removeWorktrees(hub, ticket, rest.includes('--force'));
       console.log(removed.length ? `Removed worktrees: ${removed.join(', ')} (branches kept)` : 'No worktrees to remove.');
     } else if (cmd === 'check') {
-      const r = runChecks(hub, ticket);
+      const r = await withProgress((p) => {
+        p.step(`checking ${ticket?.toUpperCase() ?? 'every ticket'}`);
+        return runChecks(hub, ticket, watchExec(realExec, p), watchShell(realShell, p));
+      });
       console.log(r.report.join('\n'));
       process.exit(r.ok ? 0 : 1);
     } else if (cmd === 'list') {
