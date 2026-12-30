@@ -54,7 +54,7 @@ export async function reset(factory: string, opts: ResetOptions): Promise<string
 
   if (existsSync(path.join(state, 'factory.db'))) {
     const running = [...runningTickets(factory)];
-    if (running.length) throw new Error(`make pick is working on ${running.join(', ')}. Stop it first (Ctrl-C)`);
+    if (running.length) throw new Error(`the factory is still working (${running.join(', ')}). Stop it first (Ctrl-C)`);
   }
   if (!opts.force && paths.includes(ws)) {
     const work = onlyHere(factory);

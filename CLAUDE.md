@@ -34,7 +34,7 @@ Work as a principal engineer and architect: production-grade by default, in the 
 ## Factory layout
 This repo is a **factory for one project** (docs/adr/0010): cloned from the template, connected by `make init`.
 ```
-.claude/                  agents/, skills/ (stack knowledge), rules/ (conventions), commands/ (/scan), hooks/, settings.json
+.claude/                  agents/, skills/ (stack knowledge), rules/ (conventions), commands/ (/release, Phase 4), hooks/, settings.json
 factory.config.yaml       the template's defaults: scope, labels, statuses, budgets, models, UI port
 project.yaml              this factory's project (make init): tracker, board, keys, repos, compliance; settings: overrides the defaults
 .mcp.json                 the agents' MCP servers: the code graph, and what make connect adds

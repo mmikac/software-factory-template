@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Shared by claude.sh and scan.sh. Source, don't execute.
+# The environment of claude.sh. Source, don't execute.
 #
-#   factory_env <ticket-or-empty> [--require-project]
+#   factory_env <ticket-or-empty>
 #
 # One factory serves one project (docs/adr/0010). Sets:
 #   FACTORY_TICKET        exported; the ticket given, if any
 #   FACTORY_GRAPH         exported; the code graph the graph MCP server reads (make graph)
 #   CLAUDE_PROJECT_ARGS   the factory's MCP servers (.mcp.json, written by make init), and only those
-# With --require-project it stops when the factory has no project yet (make init).
 
 factory_env() {
   # An agent never gets the tracker's keys, even when your shell exports them.
@@ -15,10 +14,6 @@ factory_env() {
   export FACTORY_TICKET="${1:-}"
   CLAUDE_PROJECT_ARGS=()
   if [[ ! -f project.yaml ]]; then
-    if [[ "${2:-}" == "--require-project" ]]; then
-      echo "this factory has no project yet. Run: make init" >&2
-      exit 2
-    fi
     return 0
   fi
   if [[ -n "$FACTORY_TICKET" ]]; then

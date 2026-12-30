@@ -25,3 +25,4 @@ The answers are not worse without MCP. MCP is a transport: the model reads the s
 - We maintain two small API clients, tested against a fake server. A change in a vendor's API shows up in `make doctor` or as a clear error, not as a confused agent.
 - An injection in a ticket can no longer make an agent change the board, push, or open a PR.
 - `/pick` inside a Claude session is gone; `make pick` replaces it.
+- `make scan` works the same way since 2026-12-30 (`scripts/factory/scan.ts`). It was still a prompt: a coordinating session updated clones, retyped each profile the scout had returned, and opened the PR, one repo after the other.

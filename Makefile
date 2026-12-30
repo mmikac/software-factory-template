@@ -95,8 +95,8 @@ claude: $(DEPS) ## Start Claude Code in this factory, with its code graph and to
 pick: $(DEPS) ## Take a ticket through its next step: make pick [T=<ID>] (default: the next eligible one)
 	@node scripts/factory/workflow.ts "$(T)"
 
-scan: $(DEPS) ## Scout the repos and open their profiles as a PR on this factory: make scan [R=repo,repo]
-	@scripts/factory/scan.sh "$(R)"
+scan: $(DEPS) ## Scout the repos and open their profiles as a PR on this factory; only repos with new commits (R=repo,repo; ARGS=--all reads them anyway)
+	@node scripts/factory/scan.ts $(ARGS) "$(R)"
 
 graph: $(DEPS) ## Update the code graph across all the project's repos (graphify; ARGS=--all rebuilds it)
 	@node scripts/factory/graph.ts build $(ARGS)

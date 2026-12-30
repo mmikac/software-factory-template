@@ -239,7 +239,7 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
       }
     }
     const readsOnly = ['cat', 'grep', 'rg', 'head', 'tail', 'wc', 'ls', 'git'].includes(cmd);
-    if (words.some((w) => /(claude|scan)\.sh$/.test(w) || (!readsOnly && /factory\/workflow\.ts$/.test(w))) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
+    if (words.some((w) => /claude\.sh$/.test(w) || (!readsOnly && /factory\/(workflow|scan)\.ts$/.test(w))) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
       block('starting Claude (make claude / make pick / make scan and their scripts) is for humans: a session must not start sessions.');
     }
     if ((cmd === 'make' && words.slice(1).includes('reset')) || (!readsOnly && words.some((w) => /factory\/reset\.ts$/.test(w)))) {

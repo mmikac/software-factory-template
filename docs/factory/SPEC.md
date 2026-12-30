@@ -63,7 +63,7 @@ shop-factory/                    # one factory = one project
 │   ├── agents/                  # One .md per role (section 8)
 │   ├── skills/                  # Stack + compliance knowledge, loaded on demand (section 9)
 │   ├── rules/                   # Conventions, path-scoped (section 9)
-│   ├── commands/                # /scan, /release
+│   ├── commands/                # /release (Phase 4)
 │   └── hooks/                   # guard, stop-check
 ├── tools/factory-ui/            # Factory UI (section 14)
 ├── scripts/factory/             # workflow, prompts, tracker, github, graph, context, store, sync, init, security, …
@@ -374,7 +374,7 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 | `pick [T=<ID>]` | Take a ticket through its next step |
 | `claude` | Claude Code with this factory's code graph |
 | `sync` | Copy the state of the board and PRs for the UI |
-| `scan [R=<repo>]` | Re-run the scout; opens a profiles PR |
+| `scan [R=<repo>] [ARGS=--all]` | A scout reads each repo that has new commits since its profile, three at a time; opens one profiles PR (`scripts/factory/scan.ts`) |
 | `graph [ARGS=--all]` | Update the code graph (or rebuild it) |
 | `wt T=<ID>` / `wt-clean T=<ID>` | Worktrees for every repo the ticket touches / remove them |
 | `check T=<ID>` | Each touched repo's profile `check` |

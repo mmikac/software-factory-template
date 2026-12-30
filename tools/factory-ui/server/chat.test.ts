@@ -31,7 +31,7 @@ function fakes(reply: (req: AgentRequest) => string = () => 'ok', opts: { lose?:
       if (opts.lose && comments.length === 1) throw new Error('timed out');
     },
   } as unknown as TrackerAdapter;
-  return { runs, comments, tracker: () => tracker, agent: async (req) => (runs.push(req), { text: reply(req), data: undefined, sessionId: req.resume ?? req.sessionId }) };
+  return { runs, comments, tracker: () => tracker, agent: async (req) => (runs.push(req), { text: reply(req), data: undefined, sessionId: req.resume ?? req.sessionId, tokens: 0 }) };
 }
 const refused = (status: number, why: RegExp) => (e: Error & { status: number }) => e.status === status && why.test(e.message);
 

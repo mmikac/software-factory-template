@@ -107,6 +107,11 @@ export interface ClaudeResult {
   };
 }
 
+/** What a run counts for. Cache reads are cheap and re-read every turn, so they are left out. */
+export function tokensOf({ usage: u = {} }: ClaudeResult): number {
+  return (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+}
+
 export class UsageError extends Error {}
 
 function mainRoot(cwd: string): string {
@@ -284,9 +289,7 @@ function command(argv: string[], { store, limits, input, now = () => new Date().
         const src = rest[1];
         if (!src) throw new UsageError('record-json needs the path of a `claude -p --output-format json` result');
         const j = input && src === '-' ? input : (JSON.parse(readFileSync(src === '-' ? 0 : src, 'utf8')) as ClaudeResult);
-        const u = j.usage ?? {};
-        // Cache reads are cheap and re-read every turn, so they don't count against the budget.
-        tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        tokens = tokensOf(j);
         turns = j.num_turns ?? 0;
         result = j.subtype ?? (j.is_error ? 'error' : 'success');
         costUsd = j.total_cost_usd ?? null;

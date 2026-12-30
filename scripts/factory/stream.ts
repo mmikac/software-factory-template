@@ -23,7 +23,7 @@ export function parseEvent(line: string): StreamEvent | undefined {
 }
 
 /** The tools this message starts, with their input. */
-export function toolUses(e: StreamEvent): { name: string; input: Record<string, unknown> }[] {
+function toolUses(e: StreamEvent): { name: string; input: Record<string, unknown> }[] {
   return blocks(e).flatMap((b) => (b.type === 'tool_use' && b.name ? [{ name: b.name, input: b.input ?? {} }] : []));
 }
 

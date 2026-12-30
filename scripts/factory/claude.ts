@@ -1,14 +1,14 @@
 // One headless Claude Code run (docs/adr/0013): the only place the factory starts a model.
 //
 // The caller passes everything the agent needs in the prompt and gets structured data back.
-// Every run is checked against the ticket's budget first and recorded in it after, by agent
+// Every run for a ticket is checked against its budget first and recorded in it after, by agent
 // and step, so usage and savings can be measured. The child gets no tracker key.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { createStore, loadBudgets, run as budget, BREAKER_EXIT, type ClaudeResult } from './budget.ts';
+import { createStore, loadBudgets, run as budget, tokensOf, BREAKER_EXIT, type ClaudeResult } from './budget.ts';
 import { getPath, loadConfig } from './config.ts';
 import { agentEnv } from './env.ts';
 import { graphFor } from './graph.ts';
@@ -42,10 +42,11 @@ const realRunner: Runner = (cmd, args, { cwd, env, timeoutMs, input, onLine }) =
     child.on('close', (status) => void read.then(() => done(status)));
   });
 
-export type AgentName = 'advisor' | 'coder' | 'reviewer' | 'compliance';
+export type AgentName = 'advisor' | 'coder' | 'reviewer' | 'compliance' | 'scout';
 
 export interface AgentRequest {
-  ticket: string;
+  /** The ticket whose budget the run counts against. A scan has none: it reads each repo once. */
+  ticket?: string;
   /** What this run is for; usage is recorded under it. */
   step: string;
   agent: AgentName;
@@ -65,6 +66,8 @@ export interface AgentAnswer {
   text: string;
   data: unknown;
   sessionId?: string;
+  /** Input, output and cache writes, as in the budgets. */
+  tokens: number;
 }
 export type Agent = (req: AgentRequest) => Promise<AgentAnswer>;
 
@@ -103,9 +106,11 @@ export function answerData(out: { structured_output?: unknown; result?: string }
 export function createAgent(factory: string, runner: Runner = realRunner, onActivity: (what: string) => void = () => {}): Agent {
   return async (req) => {
     const ctx = { store: createStore(factory), limits: loadBudgets(factory) };
-    const open = budget(['check', req.ticket], ctx);
-    if (open.code === BREAKER_EXIT) throw new BudgetError(open.out);
-    if (open.code !== 0) throw new Error(open.out);
+    if (req.ticket) {
+      const open = budget(['check', req.ticket], ctx);
+      if (open.code === BREAKER_EXIT) throw new BudgetError(open.out);
+      if (open.code !== 0) throw new Error(open.out);
+    }
 
     const config = loadConfig(factory);
     const model = getPath(config, `models.${req.agent}`);
@@ -126,8 +131,8 @@ export function createAgent(factory: string, runner: Runner = realRunner, onActi
     const env: NodeJS.ProcessEnv = {
       ...agentEnv(),
       FACTORY_RUN: '1', // the workflow runs the checks itself, so the Stop hook doesn't repeat them
-      FACTORY_TICKET: req.ticket,
-      FACTORY_GRAPH: graphFor(factory, req.ticket) ?? path.join(workspaceRoot(factory), '.graph', 'graph.json'),
+      FACTORY_TICKET: req.ticket ?? '',
+      FACTORY_GRAPH: (req.ticket && graphFor(factory, req.ticket)) || path.join(workspaceRoot(factory), '.graph', 'graph.json'),
       MAX_MCP_OUTPUT_TOKENS: MAX_MCP_TOKENS,
     };
     let out: Output | undefined;
@@ -141,10 +146,10 @@ export function createAgent(factory: string, runner: Runner = realRunner, onActi
     if (!out) {
       throw new AgentError(`Claude Code did not answer (exit ${r.status}): ${r.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 400) || 'no output'}`);
     }
-    budget(['record-json', req.ticket, '-', '--step', req.step], { ...ctx, input: out });
+    if (req.ticket) budget(['record-json', req.ticket, '-', '--step', req.step], { ...ctx, input: out });
     if (r.status !== 0 || out.is_error) throw new AgentError(`the ${req.agent} run failed: ${String(out.result || r.stderr || out.subtype || `exit ${r.status}`).slice(0, 400)}`, out.session_id);
     const data = req.schema ? answerData(out) : undefined;
     if (req.schema && data === undefined) throw new AgentError(`the ${req.agent} did not return the data it was asked for`, out.session_id);
-    return { text: String(out.result ?? ''), data, sessionId: out.session_id };
+    return { text: String(out.result ?? ''), data, sessionId: out.session_id, tokens: tokensOf(out) };
   };
 }

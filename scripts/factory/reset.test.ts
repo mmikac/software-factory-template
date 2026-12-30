@@ -73,7 +73,7 @@ test('a clone that git cannot read counts as work', async () => {
 test('a running make pick stops it, even when forced', async () => {
   const f = factory();
   lock(f.dir, 'SHOP-1');
-  await assert.rejects(reset(f.dir, { force: true, confirm: yes }), /make pick is working on SHOP-1/);
+  await assert.rejects(reset(f.dir, { force: true, confirm: yes }), /still working \(SHOP-1\)/);
 });
 
 test('a workspace outside the factory is left alone', async () => {

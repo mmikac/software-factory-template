@@ -63,7 +63,7 @@ It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login
 ⠹ [███░░░░░░░] 2/6  1:42  shop-api: code graph · indexing shop-api
 ```
 
-It has the step, how many there are, the time in this step and what it is doing. The bar counts finished steps, so it can stand still during a long one while the time and the spinner go on. For agents (`make scan`, `make pick`) it shows what the agent does, and after 30 seconds without news also `nothing new for 0:45`. A few minutes of that is normal while a model thinks; if it goes on much longer, stop it with Ctrl-C and run the same command again: `make pick` continues where it was, `make scan` starts over. In CI or a pipe you get one plain line per step.
+It has the step, how many there are, the time in this step and what it is doing. The bar counts finished steps, so it can stand still during a long one while the time and the spinner go on. For agents (`make scan`, `make pick`) it shows what the agent does, and after 30 seconds without news also `nothing new for 0:45`. A few minutes of that is normal while a model thinks; if it goes on much longer, stop it with Ctrl-C and run the same command again: `make pick` continues where it was, `make scan` keeps the profiles that are ready. In CI or a pipe you get one plain line per step.
 
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
@@ -87,7 +87,9 @@ A second `make init` is refused. Later:
 - Edits happen only in the factory's files and in ticket worktrees (`workspace/.worktrees/<ID>/<repo>`); the clones in `workspace/<repo>` are read-only. The guard enforces this.
 
 ### 2.2 Repo profiles: `make scan` (once, again when a repo's tooling changes)
-The scout agent reads each repo and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the factory (`profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `make pick` stops at coding until the repos it needs are approved. `make scan R=api,web` scans only those.
+A scout agent reads each repo, three at a time, and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the factory (`profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `make pick` stops at coding until the repos it needs are approved. `make scan R=api,web` scans only those.
+
+Each profile records the commit it was made at (`scanned`), so running `make scan` again reads only repos with new commits, and goes on after a failure with the repos that are missing. A new commit alone is no reason to scan: do it when the setup or check commands change. `make scan ARGS=--all` reads the repos anyway.
 
 ### 2.3 Code graph: `make graph`
 `make graph` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM). It goes to `workspace/.graph/graph.json`. It includes calls between your repos over HTTP and GraphQL (docs/adr/0015). From it the factory builds the short list of files each agent starts from, and agents ask it precise questions through the `graph` MCP server. `make pick` keeps it current: only repos with new commits are indexed again. `make graph ARGS=--all` rebuilds everything. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).

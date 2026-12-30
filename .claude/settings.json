@@ -39,7 +39,6 @@
       "Bash(pnpm exec eslint:*)",
       "Bash(pnpm exec tsc:*)",
       "Bash(node scripts/factory/budget.ts:*)",
-      "Bash(node scripts/factory/graph.ts ensure:*)",
       "mcp__graph"
     ],
     "deny": [

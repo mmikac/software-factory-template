@@ -34,7 +34,7 @@ test('a run gets its model, limits and tools, the prompt on stdin, and no tracke
   try {
     const { run, calls } = fake({ result: 'done', session_id: 's', usage: { input_tokens: 10, output_tokens: 5 } });
     const a = await createAgent(f, run)({ ticket: 'SHOP-1', step: 'code', agent: 'coder', prompt: 'the plan', sessionId: 's', allow: ['Bash(npm test:*)'] });
-    assert.deepEqual(a, { text: 'done', data: undefined, sessionId: 's' });
+    assert.deepEqual(a, { text: 'done', data: undefined, sessionId: 's', tokens: 15 });
     const [c] = calls;
     assert.deepEqual([flag(c, '--agent'), flag(c, '--model'), flag(c, '--max-turns'), flag(c, '--session-id'), flag(c, '--allowedTools')], ['coder', 'sonnet', '7', 's', 'Bash(npm test:*)']);
     assert.ok(c.args.includes('--strict-mcp-config'));

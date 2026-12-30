@@ -31,6 +31,16 @@ export type Exec = (cmd: string, args: string[], cwd: string) => { status: numbe
 
 const BUFFER = 64 * 1024 * 1024;
 
+/** Brings a clone to the newest commit of `branch`; when that fails it stays usable as it is. */
+export function updateClone(dir: string, branch: string, exec: Exec): { head: string; problem?: string } {
+  let problem: string | undefined;
+  if (exec('git', ['fetch', '--quiet', 'origin', branch], dir).status !== 0) problem = 'fetch failed, using the clone as it is';
+  else if (exec('git', ['merge', '--quiet', '--ff-only', `origin/${branch}`], dir).status !== 0) problem = `could not move the clone to origin/${branch}, using it as it is`;
+  const head = exec('git', ['rev-parse', 'HEAD'], dir);
+  if (head.status !== 0) throw new Error(`git rev-parse in ${dir}: ${head.out}`);
+  return { head: head.out, problem };
+}
+
 /** `out` is stdout; when the command failed, stderr too, so messages say why. */
 export const realExec: Exec = (cmd, args, cwd) => {
   const r = spawnSync(cmd, args, { cwd, env: commandEnv(cmd), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: BUFFER });

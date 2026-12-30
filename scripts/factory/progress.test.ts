@@ -1,7 +1,7 @@
 // Tests for the progress line (progress.ts and its worker) and for what an agent's stream shows.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -88,38 +88,4 @@ test('an agent\'s stream says what it is doing', () => {
   assert.equal(shows(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'x' }] } })), 'thinking');
   assert.equal(shows(JSON.stringify({ type: 'user', message: { content: 'x' } })), undefined);
   for (const odd of ['', 'not json', '[]', 'null', '{"type":"assistant"}', '{"type":"assistant","message":{"content":"x"}}', '{"type":"assistant","message":{"content":[null]}}']) assert.equal(shows(odd), undefined, odd);
-});
-
-/** A factory with the scan script and a fake `claude` that prints `lines`. */
-function scan(lines: string[], exit = 0) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'scan-'));
-  cpSync(import.meta.dirname, path.join(dir, 'scripts/factory'), { recursive: true });
-  symlinkSync(path.resolve(import.meta.dirname, '../../node_modules'), path.join(dir, 'node_modules'));
-  writeFileSync(path.join(dir, 'factory.config.yaml'), 'budgets: { max_turns_per_step: 9 }\n');
-  writeFileSync(path.join(dir, 'project.yaml'), 'name: shop\ntracker: linear\nkeys: [SHOP]\nrepos: [{ name: api, role: api }, { name: web, role: web }]\n');
-  mkdirSync(path.join(dir, 'bin'));
-  writeFileSync(path.join(dir, 'stream'), lines.map((l) => `${l}\n`).join(''));
-  writeFileSync(path.join(dir, 'bin/claude'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\ncat "${dir}/stream"\nexit ${exit}\n`);
-  chmodSync(path.join(dir, 'bin/claude'), 0o755);
-  spawnSync('git', ['init', '-q'], { cwd: dir });
-  const r = spawnSync('bash', [path.join(dir, 'scripts/factory/scan.sh')], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}/bin:${process.env.PATH}` } });
-  return { ...r, args: existsSync(path.join(dir, 'args')) ? readFileSync(path.join(dir, 'args'), 'utf8') : '' };
-}
-const DONE = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Opened the PR' });
-
-test('scan counts the repos as their profiles are written, then shows the answer', () => {
-  const r = scan([tool('Agent', { subagent_type: 'scout' }), tool('Write', { file_path: '.factory/scan/api.yaml' }), tool('Bash', { command: 'node scripts/factory/profile.ts validate .factory/scan/api.yaml api' }), tool('Write', { file_path: '/x/.factory/scan/web.yaml' }), tool('Bash', { command: 'node scripts/factory/profiles-pr.ts' }), DONE]);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stderr.trim().split('\n'), ['[1/3] scouting 2 repos', 'api: profile written (1 of 2)', 'web: profile written (2 of 2)', '[3/3] opening the profiles PR']);
-  assert.match(r.stdout, /Opened the PR/);
-  assert.match(r.args, /stream-json/);
-});
-
-test('a scan that fails says so and fails', () => {
-  const none = scan(['{"type":"system"}'], 1);
-  assert.notEqual(none.status, 0);
-  assert.match(none.stderr, /scan: Claude Code stopped without an answer/);
-  const error = scan([JSON.stringify({ type: 'result', is_error: true, subtype: 'error_max_turns' })]);
-  assert.equal(error.status, 1);
-  assert.match(error.stderr, /error_max_turns/);
 });

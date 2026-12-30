@@ -8,7 +8,6 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { profilesDir } from './paths.ts';
 import { hasProject, readProject } from './project.ts';
@@ -35,7 +34,10 @@ export interface Profile {
   links: string[];
 }
 
-const LISTS = ['setup', 'check', 'ci_only', 'services', 'conventions', 'sensitive_paths', 'skills', 'links'] as const;
+export const PROFILE_LISTS = ['setup', 'check', 'ci_only', 'services', 'conventions', 'sensitive_paths', 'skills', 'links'] as const;
+
+/** Where make scan keeps the profiles it made. */
+export const scanDir = (factory: string): string => path.join(factory, '.factory', 'scan');
 
 export function profilePath(factory: string, repo: string): string {
   return path.join(profilesDir(factory), `${repo}.yaml`);
@@ -48,7 +50,8 @@ export function validateProfile(data: unknown, repo: string, role = 'other'): st
   const errors: string[] = [];
   if (d.repo !== repo) errors.push(`profile repo is '${String(d.repo)}', expected '${repo}'`);
   if (typeof d.approved !== 'boolean') errors.push('approved must be true or false');
-  for (const key of LISTS) {
+  if (d.scanned !== undefined && typeof d.scanned !== 'string') errors.push('scanned must be a commit');
+  for (const key of PROFILE_LISTS) {
     const v = d[key];
     if (v !== undefined && !(Array.isArray(v) && v.every((x) => typeof x === 'string'))) errors.push(`${key} must be a list of strings`);
   }
@@ -88,20 +91,4 @@ export function readProfile(factory: string, repo: string): { profile?: Profile;
       links: list('links'),
     },
   };
-}
-
-// CLI: node scripts/factory/profile.ts validate <file> <repo>
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const [cmd, file, repo] = process.argv.slice(2);
-  if (cmd !== 'validate' || !file || !repo) {
-    process.stderr.write('usage: profile.ts validate <file> <repo>\n');
-    process.exit(2);
-  }
-  const errors = existsSync(file) ? validateProfile(parse(readFileSync(file, 'utf8')) as unknown, repo, roleIn(factory, repo)) : [`no such file: ${file}`];
-  if (errors.length) {
-    process.stderr.write(errors.map((e) => `invalid: ${e}`).join('\n') + '\n');
-    process.exit(1);
-  }
-  console.log(`ok: ${file}`);
 }

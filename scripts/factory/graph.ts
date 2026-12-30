@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // The project's code graph (spec section 15): one graph over all the project's repos.
 //
-//   node scripts/factory/graph.ts build    (make graph) rebuild everything
-//   node scripts/factory/graph.ts ensure   fetch the repos; rebuild only what changed
+//   node scripts/factory/graph.ts build [--all]   (make graph) fetch the repos and index those
+//                                                 with new commits, or all of them
 //
 // graphify (pipx install "graphifyy[mcp]") indexes each repo with tree-sitter (offline, no
 // LLM) and merges them. contracts.ts then adds the calls that cross repos over HTTP and
 // GraphQL. Two graphs come out of it, in workspace/.graph/:
-//   graph.json   the default branches; `ensure` re-indexes a repo when its commit changed
+//   graph.json   the default branches; a repo is indexed again when its commit changed
 //   <ID>.json    a ticket's own code: its worktrees over the clones, so review sees the change
 // Agents query them through the `graph` MCP server; the factory's code reads them directly to
 // build each agent's context (context.ts). Paths are `<repo>/<path>`.
@@ -21,6 +21,7 @@ import { commandEnv } from './git-env.ts';
 import { mcpFile, workspaceRoot, worktreesRoot } from './paths.ts';
 import { silent, watchExec, withProgress, type Progress } from './progress.ts';
 import { readProject } from './project.ts';
+import { updateClone } from './workspace.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
@@ -179,9 +180,8 @@ export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec; 
       continue;
     }
     const branch = r.default_branch ?? 'main';
-    if (exec('git', ['fetch', '--quiet', 'origin', branch], dir).status === 0) exec('git', ['merge', '--quiet', '--ff-only', `origin/${branch}`], dir);
-    else skipped.push(`${r.name}: fetch failed, using the clone as it is`);
-    const head = exec('git', ['rev-parse', 'HEAD'], dir).out;
+    const { head, problem: stale } = updateClone(dir, branch, exec);
+    if (stale) skipped.push(`${r.name}: ${stale}`);
     if (opts.all || before?.commits[r.name] !== head || !existsSync(indexOf(dir))) {
       excludeGraphOut(dir);
       const problem = index(dir, exec);
@@ -228,13 +228,13 @@ export function buildTicketGraph(factory: string, ticket: string, exec: Exec = r
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const [cmd] = process.argv.slice(2);
+  const [cmd, ...args] = process.argv.slice(2);
   try {
-    if (cmd !== 'build' && cmd !== 'ensure') {
-      process.stderr.write('usage: graph.ts build | ensure\n');
+    if (cmd !== 'build' || args.some((a) => a !== '--all')) {
+      process.stderr.write('usage: graph.ts build [--all]\n');
       process.exit(2);
     }
-    const r = await withProgress((progress) => buildGraph(factory, { all: cmd === 'build', progress }));
+    const r = await withProgress((progress) => buildGraph(factory, { all: args.includes('--all'), progress }));
     console.log(`graph: ${r.summary}${r.updated.length ? ` (indexed ${r.updated.join(', ')})` : ''} -> ${r.file}`);
     for (const s of r.skipped) console.log(`  warning: ${s}`);
   } catch (e) {

@@ -151,7 +151,7 @@ test('the default workspace is workspace/ inside the factory, and its clones are
 });
 
 test('agents may not start Claude sessions', () => {
-  for (const c of ['make claude', 'make pick T=SHOP-1', 'make scan', 'scripts/factory/claude.sh', 'bash scripts/factory/scan.sh']) {
+  for (const c of ['make claude', 'make pick T=SHOP-1', 'make scan', 'scripts/factory/claude.sh', 'node scripts/factory/scan.ts', 'node scripts/factory/workflow.ts']) {
     assert.equal(bash(c).code, 2, c);
   }
 });

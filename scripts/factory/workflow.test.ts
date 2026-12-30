@@ -136,7 +136,7 @@ function world(t: TicketDetail, answers: unknown[], opts: { ci?: ('pass' | 'fail
       assert.ok(answers.length, `unexpected ${req.agent} run: ${req.prompt.slice(0, 300)}`);
       const a = answers.shift();
       const data: unknown = typeof a === 'function' ? (a as () => unknown)() : a;
-      return { text: '', data, sessionId: req.resume ?? req.sessionId ?? 's' };
+      return { text: '', data, sessionId: req.resume ?? req.sessionId ?? 's', tokens: 0 };
     },
     exec: (cmd, args, cwd) => {
       if (cmd === 'graphify') return { status: null, out: '' };
