@@ -3,7 +3,7 @@
 // people or other tools wrote goes between <untrusted> tags and is data, not instructions.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { section, type TicketDetail } from './tracker/adapter.ts';
+import { DRAFTED, section, type PlanSections, type TicketDetail } from './tracker/adapter.ts';
 
 export const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
@@ -20,14 +20,23 @@ export interface Criterion {
   text: string;
 }
 
-/** The list items of "Acceptance criteria", numbered AC1, AC2, ... in order. */
-export function criteria(description: string): Criterion[] {
+/** The list items, numbered AC1, AC2, ... in order. */
+function numbered(list: string): Criterion[] {
   const out: Criterion[] = [];
-  for (const line of section(description, 'Acceptance criteria').split('\n')) {
+  for (const line of list.split('\n')) {
     const m = /^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(?:\**AC\d+\**\s*[:.)-]*\s*)?(.+)$/.exec(line);
     if (m && !/^\.*$/.test(m[1].trim())) out.push({ id: `AC${out.length + 1}`, text: m[1].trim() });
   }
   return out;
+}
+
+/** The criteria the author wrote. */
+export const ownCriteria = (description: string): Criterion[] => numbered(section(description, 'Acceptance criteria'));
+
+/** The author's criteria or, if there are none, the ones the advisor drafted and a human approved with the plan. */
+export function criteria(description: string): Criterion[] {
+  const own = ownCriteria(description);
+  return own.length ? own : numbered(section(description, DRAFTED));
 }
 
 const criteriaText = (list: Criterion[]): string => list.map((c) => `${c.id}: ${c.text}`).join('\n');
@@ -110,6 +119,7 @@ export const ADVICE_SCHEMA = {
   properties: {
     result: { enum: ['questions', 'plan', 'split'] },
     questions: list(str),
+    acceptance_criteria: list(str),
     plan: str,
     compliance: str,
     repos: list(str),
@@ -122,6 +132,8 @@ export const ADVICE_SCHEMA = {
 export interface Advice {
   result: 'questions' | 'plan' | 'split';
   questions?: string[];
+  /** Only when the ticket has none of its own. */
+  acceptance_criteria?: string[];
   plan?: string;
   compliance?: string;
   repos?: string[];
@@ -130,8 +142,10 @@ export interface Advice {
   split?: { title: string; description: string }[];
 }
 
-/** Why the advice can't be used; empty when it can. Code checks this, not another model. */
-export function adviceProblems(a: Advice, acs: Criterion[], repos: RepoRef[]): string[] {
+const draftedCriteria = (a: Advice): Criterion[] => numbered((a.acceptance_criteria ?? []).map((c) => `- ${c.replace(/\s+/g, ' ').trim()}`).join('\n'));
+
+/** Why the advice can't be used; empty when it can. Code checks this, not another model. `own`: the author's criteria. */
+export function adviceProblems(a: Advice, own: Criterion[], repos: RepoRef[]): string[] {
   const out: string[] = [];
   if (a.result === 'questions' && !a.questions?.some((q) => q.trim())) out.push('result is questions, but there are none');
   if (a.result === 'split') {
@@ -139,6 +153,9 @@ export function adviceProblems(a: Advice, acs: Criterion[], repos: RepoRef[]): s
     for (const s of a.split ?? []) if (!criteria(s.description).length) out.push(`sub-ticket '${s.title}' has no "## Acceptance criteria" list`);
   }
   if (a.result === 'plan') {
+    const acs = own.length ? own : draftedCriteria(a);
+    if (!acs.length) out.push('acceptance_criteria is empty: the ticket has none, so draft them');
+    else if (!own.length && acs.length !== a.acceptance_criteria?.length) out.push('an item of acceptance_criteria is empty');
     if (!a.plan?.trim()) out.push('plan is empty');
     if (!a.compliance?.trim()) out.push('compliance is empty: name the standards and the data touched, or say none');
     if (!a.repos?.length) out.push('repos is empty');
@@ -157,7 +174,9 @@ export function adviceProblems(a: Advice, acs: Criterion[], repos: RepoRef[]): s
 export function advisorPrompt(bg: string, acs: Criterion[], summary?: string): string {
   return [
     bg,
-    `## Acceptance criteria, numbered\n${untrusted('ticket', criteriaText(acs))}`,
+    acs.length
+      ? `## Acceptance criteria, numbered\n${untrusted('ticket', criteriaText(acs))}`
+      : `## Acceptance criteria\nThe author wrote no list of them. If you return a plan, draft them in \`acceptance_criteria\`; the first is AC1, the second AC2, and so on. If the ticket has a section "${DRAFTED}", that is your earlier draft, maybe edited by a person: keep their edits and change what the comments ask for.`,
     ...(summary ? [`## Your questions were answered\n${untrusted('chat summary confirmed by the developer', summary)}\nPlan from these answers. Ask again only if something new blocks the plan.`] : []),
     '## Your task\nDecide what this ticket needs next: `questions`, `plan` or `split`, and return it in the given structure.',
   ].join('\n\n');
@@ -165,8 +184,9 @@ export function advisorPrompt(bg: string, acs: Criterion[], summary?: string): s
 
 export const DESTRUCTIVE = '⚠ DESTRUCTIVE MIGRATION';
 
-/** The plan sections as written on the ticket. The Repos line and test ids are read back by code. */
-export function planSections(a: Advice): { Plan: string; Compliance: string; 'Test cases': string } {
+/** The plan sections as written on the ticket. The criteria, the Repos line and test ids are read back by code. */
+export function planSections(a: Advice, own: Criterion[]): PlanSections {
+  const drafted = `*The ticket had none, so the factory drafted these. They are approved together with the plan. To change them, comment what to change and move the ticket back, so that the test cases follow.*\n\n${draftedCriteria(a).map((c) => `- ${c.id}: ${c.text}`).join('\n')}`;
   const next = new Map<string, number>();
   const cases = (a.test_cases ?? []).map((t) => {
     if (t.level === 'manual') return `- ${t.criterion} (manual, ${t.repo}): ${t.text}`;
@@ -175,7 +195,7 @@ export function planSections(a: Advice): { Plan: string; Compliance: string; 'Te
     return `- ${t.criterion}-T${n} (${t.level}, ${t.repo}): ${t.text}`;
   });
   const warn = a.destructive_migration ? `**${DESTRUCTIVE}: needs its own approval, see the comment.**\n\n` : '';
-  return { Plan: `**Repos:** ${(a.repos ?? []).map((r) => `\`${r}\``).join(', ')}\n\n${warn}${a.plan ?? ''}`, Compliance: a.compliance ?? '', 'Test cases': cases.join('\n') };
+  return { ...(!own.length && { [DRAFTED]: drafted }), Plan: `**Repos:** ${(a.repos ?? []).map((r) => `\`${r}\``).join(', ')}\n\n${warn}${a.plan ?? ''}`, Compliance: a.compliance ?? '', 'Test cases': cases.join('\n') };
 }
 
 export interface ApprovedPlan {

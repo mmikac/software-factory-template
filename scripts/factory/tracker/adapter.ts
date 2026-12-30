@@ -52,8 +52,10 @@ export interface SubTicket {
 }
 
 /** Sections of the description that the factory owns, in the order they are written. */
-export const PLAN_SECTIONS = ['Plan', 'Compliance', 'Test cases'] as const;
-export type PlanSections = Record<(typeof PLAN_SECTIONS)[number], string>;
+export const DRAFTED = 'Acceptance criteria (drafted)';
+export const PLAN_SECTIONS = [DRAFTED, 'Plan', 'Compliance', 'Test cases'] as const;
+/** `DRAFTED` only when the author wrote no criteria; leaving it out removes an older draft. */
+export type PlanSections = Record<Exclude<(typeof PLAN_SECTIONS)[number], typeof DRAFTED>, string> & { [DRAFTED]?: string };
 
 export interface TrackerAdapter {
   /** Signs in and compares the board with the configured statuses. Throws when it can't sign in. */
@@ -129,7 +131,7 @@ export function nestHeadings(markdown: string): string {
 }
 
 export function planMarkdown(sections: PlanSections): string {
-  return PLAN_SECTIONS.map((n) => `## ${n}\n\n${nestHeadings(sections[n])}`).join('\n\n');
+  return PLAN_SECTIONS.flatMap((n) => (sections[n] === undefined ? [] : [`## ${n}\n\n${nestHeadings(sections[n])}`])).join('\n\n');
 }
 
 export function replacePlan(description: string, sections: PlanSections): string {

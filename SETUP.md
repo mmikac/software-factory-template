@@ -178,7 +178,7 @@ Why this matters and who it's for.
 All acceptance criteria are covered by tests, the PRs' CI is green, and the PRs are merged.
 ```
 
-Good factory tickets are small (one PR per repo), with observable acceptance criteria.
+Good factory tickets are small (one PR per repo), with observable acceptance criteria. If a ticket has no list of them, the advisor drafts it from the ticket in a section *Acceptance criteria (drafted)*, and moving the ticket to *Ready for dev* approves the draft together with the plan: read it first. When it would have to guess, it asks you instead.
 
 ### 3.4 Jira
 - **Statuses:** add the same statuses to the project's workflow (names as in `statuses`, or map yours with `settings: { statuses: … }` in `project.yaml`). The factory moves tickets with **transitions**, so the workflow must allow them. The simplest is to let every status be reached from any other ("Allow all statuses to transition to this one"). Otherwise it needs:

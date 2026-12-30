@@ -209,11 +209,8 @@ export class Workflow {
 
   private async refine(t: TicketDetail): Promise<Outcome> {
     this.event(t, 'triage');
-    const acs = prompt.criteria(t.description);
-    if (!acs.length) {
-      await this.comment(t, '**Factory: this ticket has no acceptance criteria**\n\nAdd a section `## Acceptance criteria` with a list, one checkable statement each: the plan and the tests come from it. Then move the ticket to ' + `${this.status('todo')}.`);
-      return this.wait(t, 'needs_input', 'needs-input', 'add acceptance criteria to the ticket, then move it to Todo');
-    }
+    // None written: the advisor drafts them, and they are approved with the plan.
+    const acs = prompt.ownCriteria(t.description);
     this.event(t, 'plan');
     this.refreshCode();
     const bg = ticketBackground(this.factory, t);
@@ -250,7 +247,7 @@ export class Workflow {
       return this.wait(t, 'needs_input', 'needs-input', `split into ${ids.join(', ')}: check them`);
     }
 
-    const sections = prompt.planSections(a);
+    const sections = prompt.planSections(a, acs);
     await this.d.tracker.writePlan(t.id, sections);
     // Read it back: the approval is for the plan as the tracker stores it.
     const plan = prompt.readPlan((await this.d.tracker.getTicket(t.id)).description, repos);
@@ -259,7 +256,7 @@ export class Workflow {
     }
     if (thread?.status === 'resolved') writeThread(this.factory, { ...thread, status: 'done' });
     clearCheckpoints(this.factory, t.id);
-    return this.wait(t, 'plan_review', 'plan-review', `the plan is on the ticket: move it to ${this.status('ready_for_dev')} to approve it`);
+    return this.wait(t, 'plan_review', 'plan-review', `the plan is on the ticket${acs.length ? '' : ', with acceptance criteria the factory drafted'}: move it to ${this.status('ready_for_dev')} to approve ${acs.length ? 'it' : 'both'}`);
   }
 
   private approval(plan: prompt.ApprovedPlan): string {

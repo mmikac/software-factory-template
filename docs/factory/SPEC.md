@@ -12,7 +12,7 @@ Planning board: https://claude.ai/artifact/27D1w3TfmRwJEcTEk7AQxq
 2. **Projects are linked, not modified.** A factory links one board and any number of GitHub repos. Project repos only ever receive normal pull requests; no factory files are committed into them.
 3. **One factory per project.** Clone the template, connect the project, done. Another project gets another factory, so context can't mix.
 4. **Humans own the gates:** approving each repo profile, answering questions, approving the plan, merging each PR and promoting to production. Agents never merge, never deploy to production and never push to `main`.
-5. **Tests come from approved acceptance criteria**, and are written before the code.
+5. **Tests come from approved acceptance criteria** (the author's, or drafted by the advisor and approved with the plan), and are written before the code.
 6. **Every agent follows best practice, security and compliance.** OWASP secure coding applies everywhere; GDPR, SOC 2 / ISO 27001 and PCI DSS / HIPAA apply where the project switches them on. Every PR carries the evidence.
 7. **One role per agent**, each on the cheapest model that can do the job and with the fewest tools it needs. **What has one right answer is done by code, not by a model** (docs/adr/0013).
 8. **Context comes from the graph first.** Code picks the files that matter from one graph across all linked repos, and agents start from those (docs/adr/0015).
@@ -221,10 +221,10 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 | # | Step | Who | Status after |
 |---|---|---|---|
 | 1 | Ticket assigned to a developer | You | `Todo` |
-| 2 | `make pick` (Phase 1) or the dispatcher (Phase 2) takes the ticket; without acceptance criteria it goes back with a note. The advisor reads the whole ticket (comments, parent, sub-tickets, links) with the code it touches, and asks, plans or splits | factory, advisor | — |
+| 2 | `make pick` (Phase 1) or the dispatcher (Phase 2) takes the ticket. The advisor reads the whole ticket (comments, parent, sub-tickets, links) with the code it touches, and asks, plans or splits | factory, advisor | — |
 | 3 | Questions, including compliance questions (e.g. "is this field personal data?"): one short note on the ticket lists them; the chat opens in the Factory UI | advisor | `Needs input` |
 | 4 | Answer in the Factory UI chat with the advisor; *Resolve* posts one summary (answers, decisions, assumptions, follow-ups) you confirmed on the ticket (docs/adr/0011) | You | — |
-| 5 | Plan per repo, test cases from the acceptance criteria, compliance impact, merge order for multi-repo tickets; written into the ticket description | advisor | `Plan review` |
+| 5 | Plan per repo, acceptance criteria if the author wrote none (marked as drafted), test cases from them, compliance impact, merge order for multi-repo tickets; written into the ticket description | advisor | `Plan review` |
 | 6 | Approve the plan and test cases | You | `Ready for dev` |
 
 ### 10.2 Execution (code)

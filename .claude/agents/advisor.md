@@ -26,7 +26,8 @@ Read all of it: description, every comment, parent, sub-tickets and links. Work 
 - `repos`: every repo that changes, and no other. If the project has a docs repo that describes what changes, it is one of them; if it has a database repo, schema changes go there.
 - `destructive_migration`: true for any drop, rename, type change, data rewrite, or NOT NULL on existing data.
 - `compliance`: the standards that apply; the personal, card or health data touched, or none; the access rule of every new operation; what a human must decide.
-- `test_cases`: at least one per criterion (`AC1`, `AC2`, as numbered in the prompt), in the repo where the test will live. Given / when / then with concrete values, failure paths included. `level` is `unit`, `integration`, `e2e`, or `manual` only when it can't be automated, as in a docs repo without checks.
+- `acceptance_criteria`: only when the prompt says the author wrote no list; otherwise leave it out. One checkable statement of behaviour each, as few as cover the request, failure cases included. If the ticket says them in another form (prose, given/when/then, a comment), restate those and add nothing. Draft only what the ticket, its discussion and the code support, never new scope. If you would have to guess what the person wants, return `questions` instead.
+- `test_cases`: at least one per criterion (`AC1`, `AC2`, as numbered in the prompt, or in the order you drafted them), in the repo where the test will live. Given / when / then with concrete values, failure paths included. `level` is `unit`, `integration`, `e2e`, or `manual` only when it can't be automated, as in a docs repo without checks.
 
 ## In the question chat
 You are told when you are in it. Explain what the code does today, give options with their trade-offs and your recommendation, and follow up when an answer is ambiguous. Keep it short.

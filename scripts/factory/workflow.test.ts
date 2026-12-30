@@ -188,11 +188,35 @@ test('Todo: the advisor gets the whole ticket and its answer becomes the plan on
   assert.deepEqual(w.board.t.labels, ['claude'], 'the lock label is gone');
 });
 
-test('Todo: no acceptance criteria costs no tokens, only a comment', async () => {
-  const w = world(ticket('todo', { description: 'Make it nice' }), []);
-  assert.equal((await w.pick()).state, 'waiting');
-  assert.equal(w.board.t.status, 'needs_input');
-  assert.match(w.board.t.comments[0].body, /Acceptance criteria/);
+test('Todo: missing acceptance criteria are drafted, approved with the plan, and used from there', async () => {
+  const drafted: Advice = { ...PLAN, acceptance_criteria: ['Orders are listed\n newest first', 'AC2: totals are right'] };
+  const w = world(ticket('todo', { description: 'List my orders' }), [PLAN, drafted]);
+  assert.match((await w.pick()).message, /acceptance criteria the factory drafted.*approve both/);
+  assert.match(w.runs[0].prompt, /The author wrote no list/);
+  assert.match(w.runs[1].prompt, /acceptance_criteria is empty/, 'a plan without them is sent back');
+  assert.equal(w.board.t.status, 'plan_review');
+  assert.match(w.board.t.description, /^List my orders\n\n## Acceptance criteria \(drafted\)[\s\S]*- AC1: Orders are listed newest first\n- AC2: totals are right\n\n## Plan/);
+
+  const coding = world({ ...w.board.t, status: 'ready_for_dev' }, [goodCode, APPROVE]);
+  assert.equal((await coding.pick()).state, 'waiting');
+  for (const r of coding.runs) assert.match(r.prompt, /AC1: Orders are listed newest first\nAC2: totals are right/, r.agent);
+});
+
+test('Todo: a draft can be changed by planning again, and the author\'s own criteria replace it', async () => {
+  const draft = (...acceptance_criteria: string[]): Advice => ({ ...PLAN, acceptance_criteria });
+  const w = world(ticket('todo', { description: 'List my orders' }), [draft('a one', 'b two'), draft('c three', 'd four'), PLAN]);
+  await w.pick();
+  w.board.t.status = 'todo';
+  await w.pick();
+  assert.match(w.runs[1].prompt, /AC1: a one[\s\S]*your earlier draft/);
+  assert.match(w.board.t.description, /AC1: c three/);
+  assert.doesNotMatch(w.board.t.description, /a one/);
+
+  w.board.t.description = `## Acceptance criteria\n- mine\n- mine too\n\n${w.board.t.description}`;
+  w.board.t.status = 'todo';
+  await w.pick();
+  assert.match(w.runs[2].prompt, /numbered\n<untrusted[^>]*>\nAC1: mine\nAC2: mine too\n</);
+  assert.doesNotMatch(w.board.t.description, /drafted|c three/);
 });
 
 test('Todo: an incomplete plan is sent back once, then refused', async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { agentEnv, trackerKeys } from '../env.ts';
-import { replacePlan, section, type BoardConfig, type PlanSections } from './adapter.ts';
+import { DRAFTED, replacePlan, section, type BoardConfig, type PlanSections } from './adapter.ts';
 import { replacePlanAdf, toAdf, toMarkdown, type AdfDoc } from './adf.ts';
 import type { Fetch } from './http.ts';
 import { connect } from './index.ts';
@@ -231,6 +231,14 @@ test('replacing the plan keeps every node the author wrote', () => {
   assert.ok(!md.includes('old'));
   assert.equal(section(md, 'Notes'), 'mine');
   assert.match(section(md, 'Plan'), /^Do it\./);
+});
+
+test('drafted criteria are written as their own section, and removed when there are none', () => {
+  const author = toAdf('## Acceptance criteria\n\nsome prose');
+  const with1 = replacePlanAdf(author, { ...plan, [DRAFTED]: '- AC1: x' });
+  assert.equal(section(toMarkdown(with1), DRAFTED), '- AC1: x');
+  assert.equal(section(toMarkdown(with1), 'Acceptance criteria'), 'some prose');
+  assert.equal(toMarkdown(replacePlanAdf(with1, plan)), toMarkdown(replacePlanAdf(author, plan)));
 });
 
 test('sections: headings in code fences do not count; replacing twice changes nothing more', () => {
