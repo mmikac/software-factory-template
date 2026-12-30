@@ -9,7 +9,7 @@ scope:
   include: [active_sprint, backlog]   # Linear: active cycle + backlog-type states
   code_only_in_active_sprint: true    # true: backlog tickets are refined only; code only in the active sprint/cycle
 
-label: claude              # eligible for the factory
+label: ""                  # the factory takes every ticket assigned to you; name a label to take only those that have it
 lock_label: claude-working # set on pickup, removed at the end
 blocked_label: claude-blocked  # circuit breaker fired; needs a human
 

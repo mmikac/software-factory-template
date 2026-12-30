@@ -23,7 +23,7 @@ import { openNote, openThread, readThread, writeThread } from './chat.ts';
 import { AgentError, BudgetError, createAgent, type Agent } from './claude.ts';
 import { getPath, isOn, loadConfig } from './config.ts';
 import { contextPack, impact } from './context.ts';
-import { recordEvent, type FactoryEvent } from './events.ts';
+import { readEvents, recordEvent, type FactoryEvent } from './events.ts';
 import { createPr, failureLog, findPr, prStatus, reviewFeedback, updatePr } from './github.ts';
 import { buildGraph, buildTicketGraph, graphFor, readGraph, ticketGraphFile, type Exec } from './graph.ts';
 import { workspaceRoot } from './paths.ts';
@@ -71,6 +71,8 @@ const WAITING_FOR: Partial<Record<FactoryEvent['step'], { label: string; n?: num
   ci: { label: 'waiting for CI', n: 6 },
 };
 
+const STATUS_HINT = 'If your board has other names for these statuses, map them in project.yaml, e.g. settings: { statuses: { todo: To Do } } (SETUP.md section 3)';
+
 /** A reason to end the run that is not a failure: something a human does or decides. */
 class Stop extends Error {}
 
@@ -116,15 +118,35 @@ export class Workflow {
 
   // ---- Which ticket ----------------------------------------------------------------------
 
-  /** The next ticket the factory can move on its own: started work first, then by priority. */
-  next(tickets: Ticket[]): Ticket | undefined {
-    const free = tickets.filter((t) => !t.labels.includes(this.setting('lock_label', 'claude-working')) && !t.labels.includes(this.setting('blocked_label', 'claude-blocked')) && t.scope !== 'other');
-    return (
-      free.find((t) => t.status === 'ready_for_dev' && this.mayCode(t)) ??
-      free.find((t) => t.status === 'needs_input' && readThread(this.factory, t.id)?.status === 'resolved') ??
-      free.find((t) => t.status === 'todo' && t.scope === 'active') ??
-      free.find((t) => t.status === 'todo')
-    );
+  /** The tickets the factory can move on its own: started work first, then by priority. */
+  candidates(tickets: Ticket[]): Ticket[] {
+    const free = tickets.filter((t) => !t.labels.includes(this.setting('lock_label', 'claude-working')) && !t.labels.includes(this.setting('blocked_label', 'claude-blocked')));
+    return [
+      ...free.filter((t) => t.status === 'ready_for_dev' && this.mayCode(t)),
+      ...free.filter((t) => t.status === 'needs_input' && readThread(this.factory, t.id)?.status === 'resolved'),
+      ...free.filter((t) => t.status === 'todo' && t.scope === 'active'),
+      ...free.filter((t) => t.status === 'todo' && t.scope !== 'active'),
+    ];
+  }
+
+  /** The next ticket. People use Ready for dev for their own work too, so there it must have a plan. */
+  private async next(tickets: Ticket[]): Promise<TicketDetail | undefined> {
+    for (const c of this.candidates(tickets)) {
+      const t = await this.d.tracker.getTicket(c.id);
+      if (c.status !== 'ready_for_dev' || prompt.hasPlan(t.description)) return t;
+      this.d.progress.log(`${t.id}: skipped, it is in ${t.statusName} without a plan. Move it to ${this.status('todo')} to have it planned`);
+    }
+    return undefined;
+  }
+
+  /** Why nothing was picked: usually a board whose statuses have other names. */
+  private nothing(tickets: Ticket[]): string {
+    const label = this.setting('label', '');
+    const which = `assigned to you on this board${label && ` with the label '${label}'`}`;
+    if (!tickets.length) return `no open ticket is ${which}`;
+    const shown = tickets.slice(0, 10).map((t) => `${t.id} (${t.statusName})`).join(', ');
+    const unknown = tickets.some((t) => !t.status);
+    return `none of the ${tickets.length} open tickets ${which} can move now: ${shown}${tickets.length > 10 ? ', ...' : ''}. New work starts in ${this.status('todo')}, approved plans in ${this.status('ready_for_dev')}${unknown ? `. ${STATUS_HINT}` : ''}`;
   }
 
   private mayCode(t: Ticket): boolean {
@@ -132,15 +154,15 @@ export class Workflow {
   }
 
   async pick(wanted?: string): Promise<Outcome> {
-    let id = wanted?.toUpperCase();
-    if (id) checkTicket(this.project, id);
-    else {
-      id = this.next(await this.d.tracker.listTickets())?.id;
-      if (!id) return { ticket: '', state: 'nothing', message: 'no eligible ticket: they need the factory\'s label, you as assignee, and status Todo or Ready for dev' };
-    }
-    const t = await this.d.tracker.getTicket(id);
-    const [label, lockLabel, blockedLabel] = [this.setting('label', 'claude'), this.setting('lock_label', 'claude-working'), this.setting('blocked_label', 'claude-blocked')];
-    if (!t.labels.includes(label)) throw new Stop(`${id} does not have the '${label}' label`);
+    if (wanted) checkTicket(this.project, wanted.toUpperCase());
+    const listed = wanted ? [] : await this.d.tracker.listTickets();
+    const t = wanted ? await this.d.tracker.getTicket(wanted.toUpperCase()) : await this.next(listed);
+    if (!t) return { ticket: '', state: 'nothing', message: this.nothing(listed) };
+    const { id } = t;
+    const [label, lockLabel, blockedLabel] = [this.setting('label', ''), this.setting('lock_label', 'claude-working'), this.setting('blocked_label', 'claude-blocked')];
+    // Work in progress may be handed to a reviewer; only new work must be yours.
+    if (!t.mine && !readEvents(this.factory).some((e) => e.ticket === id)) throw new Stop(`${id} is not assigned to you. Assign it to yourself on the board first`);
+    if (label && !t.labels.includes(label)) throw new Stop(`${id} does not have the '${label}' label`);
     if (t.labels.includes(blockedLabel)) throw new Stop(`${id} is blocked. Decide what to do, then: make budget-reset T=${id}, remove the '${blockedLabel}' label, and move it to Todo (new plan) or Ready for dev (same plan)`);
     const taken = lock(this.factory, id);
     if (taken === 'busy') throw new Stop(`${id} is already being worked on in this factory`);
@@ -179,7 +201,7 @@ export class Workflow {
       case 'in_review':
         return this.afterReview(t);
       default:
-        throw new Stop(`${t.id} is '${t.statusName}': nothing for the factory to do`);
+        throw new Stop(`${t.id} is '${t.statusName}': nothing for the factory to do${t.status ? '' : `. ${STATUS_HINT}`}`);
     }
   }
 

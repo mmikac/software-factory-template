@@ -21,14 +21,11 @@ export const DOCUMENTS = {
   label: `query Label($name: String!) {
     issueLabels(filter: { name: { eqIgnoreCase: $name } }, first: 20) { nodes { id name team { key } } }
   }`,
-  list: `query List($team: String!, $label: String!, $after: String) {
-    issues(first: 50, after: $after, orderBy: createdAt, filter: {
-      team: { key: { eq: $team } }, labels: { name: { eqIgnoreCase: $label } }, assignee: { isMe: { eq: true } }
-      state: { type: { nin: ["completed", "canceled"] } }
-    }) { nodes { ${TICKET} } pageInfo { hasNextPage endCursor } }
+  list: `query List($filter: IssueFilter!, $after: String) {
+    issues(first: 50, after: $after, orderBy: createdAt, filter: $filter) { nodes { ${TICKET} } pageInfo { hasNextPage endCursor } }
   }`,
   get: `query Get($id: String!, $after: String) {
-    issue(id: $id) { ${TICKET} description
+    issue(id: $id) { ${TICKET} description assignee { isMe }
       parent { ${RELATED} } children(first: 20) { nodes { ${RELATED} } }
       relations(first: 20) { nodes { type relatedIssue { ${RELATED} } } } inverseRelations(first: 20) { nodes { type issue { ${RELATED} } } }
       comments(first: 100, after: $after) { nodes { body createdAt user { name } botActor { name } } pageInfo { hasNextPage endCursor } }
@@ -73,6 +70,7 @@ interface Issue {
   relations?: { nodes: { type: string; relatedIssue: Related }[] };
   inverseRelations?: { nodes: { type: string; issue: Related }[] };
   description?: string | null;
+  assignee?: { isMe: boolean } | null;
   comments?: Page<{ body: string; createdAt: string; user?: { name: string } | null; botActor?: { name?: string | null } | null }>;
 }
 interface Setup {
@@ -160,10 +158,16 @@ export class LinearAdapter implements TrackerAdapter {
 
   async listTickets(): Promise<Ticket[]> {
     const { team } = await this.setup();
+    const filter = {
+      team: { key: { eq: this.cfg.board.team } },
+      assignee: { isMe: { eq: true } },
+      state: { type: { nin: ['completed', 'canceled'] } },
+      ...(this.cfg.label && { labels: { name: { eqIgnoreCase: this.cfg.label } } }),
+    };
     const out: Issue[] = [];
     let after: string | null = null;
     do {
-      const d: { issues: Page<Issue> } = await this.send('list', { team: this.cfg.board.team, label: this.cfg.label, after });
+      const d: { issues: Page<Issue> } = await this.send('list', { filter, after });
       out.push(...d.issues.nodes);
       after = d.issues.pageInfo.hasNextPage ? d.issues.pageInfo.endCursor : null;
     } while (after);
@@ -183,7 +187,7 @@ export class LinearAdapter implements TrackerAdapter {
       after = page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (after);
     comments.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    return { ...this.ticket(issue, team.activeCycle?.id), description: issue.description ?? '', comments, related: related(issue) };
+    return { ...this.ticket(issue, team.activeCycle?.id), mine: !!issue.assignee?.isMe, description: issue.description ?? '', comments, related: related(issue) };
   }
 
   async comment(id: string, body: string): Promise<void> {

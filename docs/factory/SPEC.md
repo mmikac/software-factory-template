@@ -128,7 +128,7 @@ settings:                       # merged over factory.config.yaml; only what dif
   git: { branches: { bugfix: fix/ } }
 ```
 
-**Which tickets a developer's factory takes:** label `claude`, **assigned to the signed-in user**, and in the active cycle/sprint or the backlog. The `claude-working` label keeps teammates' factories off a ticket in work; a local lock does the same between processes.
+**Which tickets a developer's factory takes:** every open one **assigned to the signed-in user**; the active cycle/sprint comes first, and only there code is written (`code_only_in_active_sprint`). `label` narrows it to tickets with that label. A ticket in Ready for dev without a factory plan is a person's own work and is skipped. The `claude-working` label keeps teammates' factories off a ticket in work; a local lock does the same between processes.
 
 **Which repos a ticket touches:** the advisor decides from the ticket and the code graph and writes it into the plan you approve. If unclear, it asks. A ticket may touch several repos.
 
@@ -220,7 +220,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 
 | # | Step | Who | Status after |
 |---|---|---|---|
-| 1 | Ticket with the `claude` label, assigned to a developer, in the active cycle or the backlog | You | `Todo` |
+| 1 | Ticket assigned to a developer | You | `Todo` |
 | 2 | `make pick` (Phase 1) or the dispatcher (Phase 2) takes the ticket; without acceptance criteria it goes back with a note. The advisor reads the whole ticket (comments, parent, sub-tickets, links) with the code it touches, and asks, plans or splits | factory, advisor | — |
 | 3 | Questions, including compliance questions (e.g. "is this field personal data?"): one short note on the ticket lists them; the chat opens in the Factory UI | advisor | `Needs input` |
 | 4 | Answer in the Factory UI chat with the advisor; *Resolve* posts one summary (answers, decisions, assumptions, follow-ups) you confirmed on the ticket (docs/adr/0011) | You | — |
@@ -254,7 +254,7 @@ Changelog and tags per repo, staging deploy with migrations, smoke tests, **your
 
 - **Auth:** your API key in `.env`. Agents have no tracker access: ticket text reaches them in the prompt, marked as untrusted (docs/adr/0013).
 - **Statuses:** `Todo`, `Needs input`, `Plan review`, `Ready for dev`, `In progress`, `In review`, `Done`, `Released`, mapped to the board's names in config.
-- **Labels:** `claude` (eligible), `claude-working` (lock), `claude-blocked` (breaker fired).
+- **Labels:** `claude-working` (lock), `claude-blocked` (breaker fired).
 - **Linear and Jira from Phase 1:** each factory picks one. Jira sprints play the role of Linear cycles, and the board's statuses are mapped to the factory's in `project.yaml`.
 - **Ticket template:** Context, Acceptance criteria, Questions, Plan (per repo), Test cases, Compliance, Done when.
 - **GitHub sign-in:** the developer's `gh` login only. The factory's git commands use it over HTTPS or SSH, whichever `gh` is set to (`scripts/factory/git-env.ts`), without writing to any git config, and never prompt.
@@ -346,7 +346,7 @@ The questions chat and the settings (docs/adr/0016) are the UI's only writes. Ap
 `factory.config.yaml` holds the template's defaults; a factory overrides them in `project.yaml` `settings:` (section 5), never by editing this file:
 
 ```yaml
-label: claude
+label: ""                      # empty: every ticket assigned to you
 lock_label: claude-working
 blocked_label: claude-blocked
 scope: { code_only_in_active_sprint: true }
@@ -435,7 +435,7 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 | Where it runs | Locally, on each developer's laptop; the factory repo shared by the team |
 | Questions | Answered in the Factory UI chat; only a short note and one summary go on the ticket (docs/adr/0011) |
 | Template updates | `make factory-update`, as a reviewed PR (docs/adr/0012) |
-| Which tickets | `claude` label + assigned to me + active cycle or backlog |
+| Which tickets | All that are assigned to me; a label is an optional filter |
 | Multi-repo tickets | Yes: plan per repo, one PR per repo, linked |
 | Code graph | graphify, one graph across all linked repos, Phase 1 |
 | UI | Phase 1; its only action is the questions chat. Approving and merging stay in the tracker and GitHub |

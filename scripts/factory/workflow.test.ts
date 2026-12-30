@@ -61,11 +61,13 @@ beforeEach(() => {
 });
 
 function ticket(status: FactoryStatus, more: Partial<TicketDetail> = {}): TicketDetail {
-  return { id: 'SHOP-1', title: 'Show orders', url: 'https://linear.app/a/SHOP-1', status, statusName: status, labels: ['claude'], scope: 'active', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', description: '## Context\nWhy\n\n## Acceptance criteria\n- [ ] AC1: orders are listed\n- totals are right', comments: [], related: [], ...more };
+  return { id: 'SHOP-1', title: 'Show orders', url: 'https://linear.app/a/SHOP-1', status, statusName: status, labels: ['claude'], scope: 'active', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', description: '## Context\nWhy\n\n## Acceptance criteria\n- [ ] AC1: orders are listed\n- totals are right', comments: [], related: [], mine: true, ...more };
 }
 
 class Board implements TrackerAdapter {
   t: TicketDetail;
+  /** Your other tickets. */
+  others: TicketDetail[] = [];
   subs: string[] = [];
   constructor(t: TicketDetail) {
     this.t = t;
@@ -74,10 +76,10 @@ class Board implements TrackerAdapter {
     return { user: 'me', missingStatuses: [] };
   }
   async listTickets() {
-    return [this.t];
+    return [...this.others, this.t];
   }
-  async getTicket() {
-    return structuredClone(this.t);
+  async getTicket(id: string) {
+    return structuredClone(this.others.find((t) => t.id === id) ?? this.t);
   }
   async comment(_id: string, body: string) {
     this.t.comments.push({ author: 'me', body, createdAt: '2026-01-02T00:00:00Z' });
@@ -431,10 +433,11 @@ test('In review: merged PRs finish the ticket and remove its worktrees', async (
   assert.equal(readEvents(factory).at(-1)?.step, 'merged');
 });
 
-test('refuses what it must not touch: other factories\' work, unlabelled, unplanned, out-of-sprint and busy tickets', async () => {
+test('refuses what it must not touch: other factories\' work, other people\'s, unplanned, out-of-sprint and busy tickets', async () => {
   const refuse = (t: TicketDetail, why: RegExp) => assert.rejects(world(t, []).pick(), why);
   await refuse(ticket('todo', { labels: ['claude', 'claude-working'] }), /another factory/);
-  await refuse(ticket('todo', { labels: [] }), /does not have the 'claude' label/);
+  await refuse(ticket('todo', { mine: false }), /SHOP-1 is not assigned to you/);
+  await refuse(ticket('todo', { status: undefined, statusName: 'To Do' }), /'To Do': nothing for the factory to do.*todo: To Do/);
   await refuse(ticket('ready_for_dev'), /no Plan and Test cases/);
   await refuse({ ...(await approvedTicket()), scope: 'backlog' }, /not in the active sprint/);
   await refuse(ticket('plan_review'), /plan waits for you/);
@@ -446,7 +449,36 @@ test('refuses what it must not touch: other factories\' work, unlabelled, unplan
 test('with nothing given it takes started work first, then the first Todo', () => {
   const w = new Workflow(factory, {} as Deps);
   const t = (id: string, status: FactoryStatus, more: Partial<TicketDetail> = {}) => ({ ...ticket(status, more), id });
-  assert.equal(w.next([t('SHOP-1', 'todo'), t('SHOP-2', 'ready_for_dev')])?.id, 'SHOP-2');
-  assert.equal(w.next([t('SHOP-1', 'todo', { scope: 'backlog' }), t('SHOP-3', 'todo'), t('SHOP-2', 'ready_for_dev', { scope: 'backlog' })])?.id, 'SHOP-3');
-  assert.equal(w.next([t('SHOP-1', 'todo', { labels: ['claude', 'claude-blocked'] }), t('SHOP-2', 'needs_input')]), undefined);
+  const order = (...list: TicketDetail[]) => w.candidates(list).map((x) => x.id);
+  assert.deepEqual(order(t('SHOP-1', 'todo', { labels: [] }), t('SHOP-2', 'ready_for_dev')), ['SHOP-2', 'SHOP-1']);
+  assert.deepEqual(order(t('SHOP-1', 'todo', { scope: 'backlog' }), t('SHOP-4', 'todo', { scope: 'other' }), t('SHOP-3', 'todo'), t('SHOP-2', 'ready_for_dev', { scope: 'backlog' })), ['SHOP-3', 'SHOP-1', 'SHOP-4']);
+  assert.deepEqual(order(t('SHOP-1', 'todo', { labels: ['claude-blocked'] }), t('SHOP-2', 'needs_input'), t('SHOP-3', 'in_progress')), []);
+});
+
+test('your own work in Ready for dev is skipped, not coded and not in the way', async () => {
+  const w = world(ticket('todo', { labels: [] }), [PLAN]);
+  w.board.others = [{ ...ticket('ready_for_dev', { labels: [] }), id: 'SHOP-5' }];
+  assert.equal((await w.pick('')).ticket, 'SHOP-1');
+  assert.deepEqual([w.board.others[0].status, w.board.others[0].labels], ['ready_for_dev', []], 'nothing changed on it');
+});
+
+test('when nothing can move it says what you have and why', async () => {
+  const w = world(ticket('todo', { status: undefined, statusName: 'To Do' }), []);
+  const { state, message } = await w.pick('');
+  assert.equal(state, 'nothing');
+  assert.match(message, /none of the 1 open tickets assigned to you.*SHOP-1 \(To Do\).*starts in Todo.*todo: To Do/);
+});
+
+test('with a label set, only tickets that have it are taken', async () => {
+  const file = path.join(factory, 'project.yaml');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}settings: { label: robots }\n`);
+  await assert.rejects(world(ticket('todo'), []).pick(), /does not have the 'robots' label/);
+  assert.equal((await world(ticket('todo', { labels: ['robots'] }), [PLAN]).pick()).state, 'waiting');
+});
+
+test('a ticket the factory works on goes on when it is handed to a reviewer', async () => {
+  const w = world(await approvedTicket(), [goodCode, APPROVE], { pr: { state: 'MERGED' } });
+  await assert.rejects(w.pick());
+  const next = world({ ...w.board.t, status: 'in_review', labels: [], mine: false }, [], { pr: { state: 'MERGED' } });
+  assert.equal((await next.pick()).state, 'done');
 });

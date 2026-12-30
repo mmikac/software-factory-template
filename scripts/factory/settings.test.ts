@@ -41,6 +41,7 @@ test('readSettings gives every setting its value and the template default', () =
     [
       ['compliance', [], true],
       ['storage', 'hetzner', true],
+      ['label', '', true],
       ['codeOnlyInActiveSprint', true, true],
       ['branchFeature', 'feature/', true],
       ['branchBugfix', 'bugfix/', true],
@@ -101,6 +102,8 @@ test('nothing is written when any value is wrong', () => {
     { branchBugfix: '../x/' },
     { branchBugfix: 'a//' },
     { branchBugfix: '-x/' },
+    { label: 'a" OR x = "b' },
+    { label: ' x' },
     { compliance: ['iso9001'] },
     { compliance: 'gdpr' },
     { storage: 'floppy' },

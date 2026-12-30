@@ -3,7 +3,7 @@
 // set as text (h() uses textContent) and links are only made for http(s) URLs.
 
 type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
-type TicketState = 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped';
+type TicketState = 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped' | 'idle';
 
 interface FactoryEvent {
   at: string;
@@ -104,7 +104,7 @@ const ago = (iso: string | null | undefined): string => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   return m < 1 ? 'now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
-const STATE_LABEL: Record<TicketState, string> = { working: 'working', waiting: 'needs you', queued: 'queued', blocked: 'blocked', failed: 'failed', done: 'shipped', stopped: 'stopped' };
+const STATE_LABEL: Record<TicketState, string> = { working: 'working', waiting: 'needs you', queued: 'queued', blocked: 'blocked', failed: 'failed', done: 'shipped', stopped: 'stopped', idle: 'not started' };
 const pill = (t: Ticket) => h('span', { class: `pill ${t.state}` }, STATE_LABEL[t.state]);
 
 const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"]')?.content ?? '';
@@ -230,7 +230,7 @@ function needsYou(s: State): HTMLElement {
 
 function page(s: State): HTMLElement {
   const stage = s.stages.find((x) => x.id === selectedStage);
-  const list = stage ? s.tickets.filter((t) => t.stage === stage.id) : s.tickets.filter((t) => t.state !== 'done').slice(0, 20);
+  const list = stage ? s.tickets.filter((t) => t.stage === stage.id) : s.tickets.filter((t) => t.state !== 'done').slice(0, 50);
   const needCount = chats.filter((c) => c.status === 'open').length + s.attention.waiting.filter((id) => !chats.some((c) => c.ticket === id && c.status === 'open')).length + s.attention.failed.length;
   return h(
     'div',
@@ -241,8 +241,8 @@ function page(s: State): HTMLElement {
     h('div', { class: 'floor' }, ...s.stages.map((x) => building(x, s.tickets))),
     h('div', { class: 'belt', 'aria-hidden': 'true' }),
     h('div', { class: 'legend' }, ...(['working', 'queued', 'waiting', 'stopped', 'blocked'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st]))),
-    h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Tickets in the factory'),
-    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Give one the claude label on the board, assign it to yourself, then run make pick.'),
+    h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Your tickets'),
+    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Assign one to yourself on the board, then run make pick.'),
     usageTable(s),
   );
 }
@@ -303,7 +303,7 @@ function edit(s: Setting, v: SettingValue): void {
 const show = (s: Setting, v: SettingValue): string => {
   const name = (x: SettingValue): string => s.options?.find((o) => o.value === x)?.label ?? String(x);
   if (Array.isArray(v)) return v.map(name).join(', ') || 'none';
-  return typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'number' && s.id !== 'uiPort' ? v.toLocaleString('en') : name(v);
+  return typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'number' && s.id !== 'uiPort' ? v.toLocaleString('en') : name(v) || 'none';
 };
 
 function control(s: Setting, value: SettingValue): HTMLElement {

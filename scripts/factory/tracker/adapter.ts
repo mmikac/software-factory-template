@@ -37,6 +37,8 @@ export interface RelatedTicket {
 }
 
 export interface TicketDetail extends Ticket {
+  /** Assigned to the key's owner. */
+  mine: boolean;
   /** Markdown. */
   description: string;
   /** Oldest first. */
@@ -56,7 +58,7 @@ export type PlanSections = Record<(typeof PLAN_SECTIONS)[number], string>;
 export interface TrackerAdapter {
   /** Signs in and compares the board with the configured statuses. Throws when it can't sign in. */
   check(): Promise<{ user: string; missingStatuses: string[] }>;
-  /** Tickets with the factory's label, assigned to the key's owner. Most urgent first, then oldest. */
+  /** Open tickets assigned to the key's owner (only those with `label`, if one is set). Most urgent first, then oldest. */
   listTickets(): Promise<Ticket[]>;
   getTicket(id: string): Promise<TicketDetail>;
   comment(id: string, body: string): Promise<void>;
@@ -65,12 +67,13 @@ export interface TrackerAdapter {
   writePlan(id: string, sections: PlanSections): Promise<void>;
   addLabel(id: string, label: string): Promise<void>;
   removeLabel(id: string, label: string): Promise<void>;
-  /** Creates a sub-ticket with the factory's label, assigned to the key's owner. Returns its id. */
+  /** Creates a sub-ticket (with `label`, if one is set), assigned to the key's owner. Returns its id. */
   createSubTicket(parentId: string, input: SubTicket): Promise<string>;
 }
 
 export interface BoardConfig {
   board: Record<string, string>;
+  /** Only tickets with this label; empty: all that are assigned to the key's owner. */
   label: string;
   statuses: Record<FactoryStatus, string>;
 }

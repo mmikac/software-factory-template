@@ -73,7 +73,7 @@ A second `make init` is refused. Later:
 - `make project` shows the project.
 
 ### 2.1 Working on the project
-- `make pick T=SHOP-12` takes that ticket through its next step; `make pick` alone takes the next eligible one (approved plans first, then tickets with answered questions, then new ones). Run it again after each of your gates:
+- `make pick T=SHOP-12` takes that ticket through its next step; `make pick` alone takes the next one assigned to you (approved plans first, then tickets with answered questions, then the ones in *Todo*). It plans what is in *Todo*, so keep tickets you do by hand in another status; one in *Ready for dev* without a factory plan is skipped. Run it again after each of your gates:
 
 | Ticket is in | `make pick` |
 |---|---|
@@ -145,8 +145,9 @@ In *Team settings → Workflow*, create these statuses (names must match `status
 Keep a **Backlog**-type status (e.g. `Backlog`): tickets there are in scope for refinement. Turn on **Cycles** for the team: tickets in the active cycle are in scope for coding.
 
 ### 3.2 Labels
-Create three team (or workspace) labels:
-- `claude`: the ticket is eligible for the factory
+The factory takes every open ticket **assigned to you**; no label is needed for that. To take only some, set *Only tickets with this label* in `make ui` › Settings, for example to `claude`.
+
+Create two team (or workspace) labels, which the factory sets itself:
 - `claude-working`: lock, set while a `make pick` owns the ticket (remove it by hand if a run crashed)
 - `claude-blocked`: the circuit breaker fired; a human must look
 
@@ -183,7 +184,7 @@ Good factory tickets are small (one PR per repo), with observable acceptance cri
 - **Statuses:** add the same statuses to the project's workflow (names as in `statuses`, or map yours with `settings: { statuses: … }` in `project.yaml`). The factory moves tickets with **transitions**, so the workflow must allow them. The simplest is to let every status be reached from any other ("Allow all statuses to transition to this one"). Otherwise it needs:
   - the factory: Todo → Needs input / Plan review; Needs input → Plan review; Ready for dev → Plan review / In progress; In progress → Needs input / In review; In review → In progress / Needs input;
   - you: Needs input → Todo / Ready for dev; Plan review → Todo / Ready for dev; In review → Done.
-- **Labels:** nothing to create; Jira labels are free text. The factory uses `claude`, `claude-working` and `claude-blocked`.
+- **Labels:** nothing to create; Jira labels are free text. The factory sets `claude-working` and `claude-blocked` itself.
 - **Sprints:** use a Scrum board. Tickets in an open sprint can be coded; tickets with no sprint (backlog) are refined only, while `code_only_in_active_sprint` is true.
 - **Template:** Jira has no built-in description templates; paste the template from 3.3 into new factory tickets (or use your team's template app).
 - **Key:** see 4.1. Jira Cloud only.

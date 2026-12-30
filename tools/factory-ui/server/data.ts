@@ -50,8 +50,8 @@ export interface TicketView {
   url: string | null;
   step: Step | null;
   stage: StageId | null;
-  /** queued: the factory's next run can take it. stopped: a run ended halfway; running it again continues. */
-  state: 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped';
+  /** queued: the factory's next run can take it. stopped: a run ended halfway; running it again continues. idle: yours on the board, not started by the factory. */
+  state: 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped' | 'idle';
   /** The ticket's status on the board, as last synced. */
   boardStatus: string | null;
   updatedAt: string | null;
@@ -116,9 +116,10 @@ function place(step: Step | null, board: FactoryStatus | null, f: { running: boo
   if (step === 'merged' || board === 'done' || board === 'released') return { stage: 'shipped', state: 'done' };
   if (f.blocked || step === 'blocked') return { stage, state: 'blocked' };
   if (board === 'todo') return { stage: 'intake', state: step === 'error' ? 'failed' : 'queued' };
+  if (!step) return { stage: null, state: 'idle' };
   if (step === 'error') return { stage, state: 'failed' };
   if (step === 'needs-input' && f.answered) return { stage: 'planning', state: 'queued' };
-  if (board === 'ready_for_dev' && (!step || WAITING.includes(step))) return { stage: 'build', state: 'queued' };
+  if (board === 'ready_for_dev' && WAITING.includes(step)) return { stage: 'build', state: 'queued' };
   if (WAITING.includes(step)) return { stage, state: 'waiting' };
   return { stage, state: 'stopped' };
 }
@@ -150,8 +151,8 @@ export function collect(hub: string, now = new Date()): State {
   const prsOf = group(prs, (r) => r.ticket);
   const treesOf = group(trees, (t) => t.ticket);
 
-  // The board's tickets in a factory status, and every ticket the factory worked on.
-  const ids = new Set<string>([...eventsOf.keys(), ...treesOf.keys(), ...runsOf.keys(), ...board.filter((b) => b.status && b.status !== 'done' && b.status !== 'released').map((b) => b.id)]);
+  // Your open tickets on the board, and every ticket the factory worked on.
+  const ids = new Set<string>([...eventsOf.keys(), ...treesOf.keys(), ...runsOf.keys(), ...board.filter((b) => b.status !== 'done' && b.status !== 'released').map((b) => b.id)]);
   const tickets: TicketView[] = [...ids].map((id) => {
     const evs = eventsOf.get(id) ?? [];
     const last = evs.at(-1);
@@ -173,14 +174,14 @@ export function collect(hub: string, now = new Date()): State {
       ...at,
       boardStatus: b?.status_name ?? null,
       updatedAt,
-      stale: !!updatedAt && at.state !== 'done' && now.getTime() - Date.parse(updatedAt) > STALE_HOURS * 3_600_000,
+      stale: !!step && !!updatedAt && at.state !== 'done' && now.getTime() - Date.parse(updatedAt) > STALE_HOURS * 3_600_000,
       repos: [...new Set([...own.map((t) => t.repo), ...pr.keys()])].sort().map((name) => ({ name, branch, pr: safeUrl(pr.get(name)?.url), prState: pr.get(name)?.state ?? null, checks: pr.get(name)?.checks ?? null })),
       budget: { tokens: money.tokens, maxTokens, fixRounds: money.fixRounds, maxFixRounds, blocked: money.blocked, reason: money.blockedReason, costUsd: cents(mine.reduce((n, m) => n + (m.costUsd ?? 0), 0)) },
       events: evs.slice(-30),
       evidence: { security: readText(path.join(factory, 'evidence', id, 'security.md')), compliance: readText(path.join(factory, 'evidence', id, 'compliance.md')) },
     };
   });
-  tickets.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  tickets.sort((a, b) => Number(a.state === 'idle') - Number(b.state === 'idle') || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
 
   const stages = STAGES.map((s) => {
     const here = tickets.filter((t) => t.stage === s.id && t.state !== 'blocked' && t.state !== 'failed');

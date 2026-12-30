@@ -30,6 +30,8 @@ export interface Setting {
   min?: number;
   max?: number;
   pattern?: RegExp;
+  /** What `pattern` allows, for people. */
+  expected?: string;
   /** For the settings that are not in factory.config.yaml. */
   default?: SettingValue;
 }
@@ -42,6 +44,7 @@ const branch = (id: string, kind: string, label: string, help: string): Setting 
   path: ['settings', 'git', 'branches', kind],
   kind: 'text',
   pattern: /^(?=.{2,40}$)(?:[a-z0-9][a-z0-9_-]*\/)+$/,
+  expected: 'lowercase letters, digits, - and _, ending in /, e.g. feature/',
 });
 
 /** Which ticket is which kind: git.ticket_types in factory.config.yaml (branchFor in workspace.ts). */
@@ -85,6 +88,16 @@ export const SETTINGS: readonly Setting[] = [
       { value: 'none', label: 'None' },
     ],
     default: DEFAULT_STORAGE,
+  },
+  {
+    id: 'label',
+    group: 'Workflow',
+    label: 'Only tickets with this label',
+    help: 'Empty: the factory takes every ticket assigned to you.',
+    path: ['settings', 'label'],
+    kind: 'text',
+    pattern: /^(?:[\w-](?:[\w .:/-]{0,38}[\w-])?)?$/,
+    expected: 'one label of up to 40 letters, digits, spaces and - _ . : /, or empty for all your tickets',
   },
   {
     id: 'codeOnlyInActiveSprint',
@@ -160,7 +173,7 @@ function check(s: Setting, v: unknown): SettingValue {
     case 'number':
       return Number.isInteger(v) && (v as number) >= (s.min ?? 1) && (v as number) <= (s.max ?? Infinity) ? (v as number) : wrong(`a whole number from ${s.min} to ${s.max}`);
     case 'text':
-      return typeof v === 'string' && s.pattern?.test(v) ? v : wrong('lowercase letters, digits, - and _, ending in /, e.g. feature/');
+      return typeof v === 'string' && s.pattern?.test(v) ? v : wrong(s.expected ?? 'another text');
     case 'choice':
       return typeof v === 'string' && allowed.includes(v) ? v : wrong(`one of ${allowed.join(', ')}`);
     case 'choices':
@@ -222,7 +235,7 @@ function open(factory: string): { file: string; doc: Document; revision: string 
   return { file, doc, revision: createHash('sha256').update(text).digest('hex').slice(0, 16) };
 }
 
-export interface SettingState extends Omit<Setting, 'path' | 'pattern' | 'default'> {
+export interface SettingState extends Omit<Setting, 'path' | 'pattern' | 'expected' | 'default'> {
   value: SettingValue;
   default: SettingValue;
   isDefault: boolean;

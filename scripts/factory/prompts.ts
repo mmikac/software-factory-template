@@ -189,11 +189,13 @@ export interface ApprovedPlan {
   hash: string;
 }
 
+export const hasPlan = (description: string): boolean => !!section(description, 'Plan') && !!section(description, 'Test cases');
+
 /** Reads the plan back from the ticket, as the human approved (and maybe edited) it. */
 export function readPlan(description: string, repos: RepoRef[]): ApprovedPlan {
   const plan = section(description, 'Plan');
   const testCases = section(description, 'Test cases');
-  if (!plan || !testCases) throw new Error('the ticket has no Plan and Test cases sections. Move it to Todo so the advisor plans it first');
+  if (!hasPlan(description)) throw new Error('the ticket has no Plan and Test cases sections. Move it to Todo so the advisor plans it first');
   const line = /^\W*Repos:?\W*(.*)$/im.exec(plan)?.[1] ?? '';
   const named = [...line.matchAll(/[\w.-]+/g)].map((m) => m[0]).filter((n) => repos.some((r) => r.name === n));
   if (!named.length) throw new Error(`the plan has no "Repos:" line naming this project's repos (${repos.map((r) => r.name).join(', ')})`);

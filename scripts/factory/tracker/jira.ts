@@ -109,13 +109,17 @@ export class JiraAdapter implements TrackerAdapter {
   }
 
   async listTickets(): Promise<Ticket[]> {
-    const jql = `project = ${quote(this.cfg.board.project)} AND labels = ${quote(this.cfg.label)} AND assignee = currentUser() AND statusCategory != Done`;
+    const jql = `project = ${quote(this.cfg.board.project)} ${this.cfg.label && `AND labels = ${quote(this.cfg.label)} `}AND assignee = currentUser() AND statusCategory != Done`;
     const [issues, scope] = await Promise.all([this.search(`${jql} ORDER BY priority DESC, created ASC`, FIELDS), this.scopes(jql)]);
     return issues.map((i) => this.ticket(i, scope(i.key)));
   }
 
   async getTicket(id: string): Promise<TicketDetail> {
-    const [issue, scope] = await Promise.all([this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description', 'subtasks', 'issuelinks'].join(',')}`)), this.scopes(`key = ${quote(id)}`)]);
+    const [issue, scope, mine] = await Promise.all([
+      this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description', 'subtasks', 'issuelinks'].join(',')}`)),
+      this.scopes(`key = ${quote(id)}`),
+      this.search(`key = ${quote(id)} AND assignee = currentUser()`, ['status']),
+    ]);
     const comments: TicketDetail['comments'] = [];
     for (let startAt = 0; ; ) {
       const page = await this.call<{ comments: Comment[]; total: number }>('GET', this.issue(id, `/comment?orderBy=created&maxResults=100&startAt=${startAt}`));
@@ -123,7 +127,7 @@ export class JiraAdapter implements TrackerAdapter {
       startAt += page.comments.length;
       if (!page.comments.length || startAt >= page.total) break;
     }
-    return { ...this.ticket(issue, scope(issue.key)), description: toMarkdown(issue.fields.description), comments, related: await this.related(issue) };
+    return { ...this.ticket(issue, scope(issue.key)), mine: mine.length > 0, description: toMarkdown(issue.fields.description), comments, related: await this.related(issue) };
   }
 
   private async related({ fields: f }: Issue): Promise<RelatedTicket[]> {
@@ -174,7 +178,7 @@ export class JiraAdapter implements TrackerAdapter {
     const type = meta.issueTypes.find((t) => t.subtask);
     if (!type) throw new TrackerError(409, `Jira project ${project} has no sub-task type; split ${parentId} by hand`);
     const r = await this.call<{ key: string }>('POST', '/issue', {
-      fields: { project: { key: project }, parent: { key: parentId }, issuetype: { id: type.id }, summary: input.title, description: toAdf(input.description), labels: [this.cfg.label], assignee: { accountId: me.accountId } },
+      fields: { project: { key: project }, parent: { key: parentId }, issuetype: { id: type.id }, summary: input.title, description: toAdf(input.description), ...(this.cfg.label && { labels: [this.cfg.label] }), assignee: { accountId: me.accountId } },
     });
     return r.key;
   }

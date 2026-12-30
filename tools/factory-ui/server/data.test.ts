@@ -46,6 +46,8 @@ before(() => {
   const board = db.prepare('INSERT INTO tickets (id, title, url, status, status_name, scope, labels, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   board.run('SHOP-5', 'Approved', 'https://linear.app/a/SHOP-5', 'ready_for_dev', 'Ready for dev', 'active', '[]', hoursAgo(1), hoursAgo(0));
   board.run('SHOP-7', 'New one', 'https://linear.app/a/SHOP-7', 'todo', 'Todo', 'active', '[]', hoursAgo(1), hoursAgo(0));
+  board.run('SHOP-8', 'By hand', 'https://linear.app/a/SHOP-8', 'in_progress', 'In progress', 'active', '[]', hoursAgo(900), hoursAgo(0));
+  board.run('SHOP-9', 'Unmapped', 'https://linear.app/a/SHOP-9', null, 'To Do', 'active', '[]', hoursAgo(1), hoursAgo(0));
   db.prepare('INSERT INTO prs (ticket, repo, url, state, checks, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('SHOP-4', 'api', 'https://github.com/acme/shop-api/pull/9', 'open', 'passed', hoursAgo(1));
   noteSync(hub, '', NOW);
   const none = { fixRounds: 0, tokens: 300, turns: 1, runs: [], blocked: false, blockedReason: null };
@@ -67,7 +69,10 @@ test('collect places each ticket of this board on the floor by its latest step',
   const s = collect(hub, NOW);
   assert.deepEqual(s.project, { name: 'shop', tracker: 'linear', board: 'Linear SHOP', repos: [{ name: 'api', url: 'https://github.com/acme/shop-api', role: 'api' }] });
   const t = Object.fromEntries(s.tickets.map((x) => [x.id, x]));
-  assert.deepEqual(Object.keys(t).sort(), ['SHOP-1', 'SHOP-2', 'SHOP-3', 'SHOP-4', 'SHOP-5', 'SHOP-6', 'SHOP-7']);
+  assert.deepEqual(Object.keys(t).sort(), ['SHOP-1', 'SHOP-2', 'SHOP-3', 'SHOP-4', 'SHOP-5', 'SHOP-6', 'SHOP-7', 'SHOP-8', 'SHOP-9']);
+  assert.deepEqual([t['SHOP-8'].stage, t['SHOP-8'].state, t['SHOP-8'].stale], [null, 'idle', false], 'your own work is listed, not called stuck');
+  assert.deepEqual([t['SHOP-9'].state, t['SHOP-9'].boardStatus], ['idle', 'To Do']);
+  assert.deepEqual(s.tickets.slice(-2).map((x) => x.id), ['SHOP-9', 'SHOP-8'], 'after the tickets in the factory');
   assert.deepEqual([t['SHOP-1'].stage, t['SHOP-1'].state, t['SHOP-1'].title], ['build', 'working', 'Notes <b>bold</b>']);
   assert.deepEqual([t['SHOP-2'].stage, t['SHOP-2'].state, t['SHOP-2'].url], ['approve', 'waiting', null]);
   assert.deepEqual([t['SHOP-3'].state, t['SHOP-3'].stale, t['SHOP-3'].budget.reason], ['blocked', true, 'fix rounds exhausted']);

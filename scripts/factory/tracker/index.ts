@@ -18,7 +18,7 @@ export function boardConfig(factory: string): BoardConfig {
   const config = loadConfig(factory);
   return {
     board: readProject(factory).board,
-    label: String(getPath(config, 'label') ?? 'claude'),
+    label: String(getPath(config, 'label') ?? ''),
     statuses: (getPath(config, 'statuses') ?? {}) as Record<FactoryStatus, string>,
   };
 }

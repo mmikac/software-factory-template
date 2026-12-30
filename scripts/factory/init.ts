@@ -305,7 +305,7 @@ function board(a: Answers): BoardConfig['board'] {
 export async function checkBoard(factory: string, a: Answers, keys: TrackerKeys): Promise<string[]> {
   const config = loadConfig(factory);
   const statuses = (getPath(config, 'statuses') ?? {}) as Record<FactoryStatus, string>;
-  const { user, missingStatuses } = await connect(a.tracker, keys, { board: board(a), label: String(getPath(config, 'label') ?? 'claude'), statuses }).check();
+  const { user, missingStatuses } = await connect(a.tracker, keys, { board: board(a), label: String(getPath(config, 'label') ?? ''), statuses }).check();
   return [`  ok: signed in as ${user}`, ...(missingStatuses.length ? [`  warning: the board has no status ${missingStatuses.join(', ')}: add them, or map them in project.yaml (SETUP.md section 3)`] : [])];
 }
 
@@ -491,7 +491,7 @@ async function main(): Promise<void> {
   console.log('  settings: the defaults (OWASP only, Hetzner storage, budgets, branch names). Change them any time in make ui > Settings');
   console.log('\nNext:');
   const next = [
-    'on the board: the claude labels and the factory statuses (SETUP.md section 3)',
+    'on the board: the factory statuses (SETUP.md section 3)',
     ...(isOn(factory, 'scan') ? ['make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)'] : []),
     ...(isOn(factory, 'graph') ? ['make graph    (the code graph across the repos)'] : []),
     'make doctor   (checks that everything is in place)',

@@ -58,6 +58,11 @@ test('Linear: lists every page, maps status and cycle, most urgent first then ol
   const list = await new LinearAdapter('lin_key', linearCfg, f).listTickets();
   assert.deepEqual(list.map((t) => [t.id, t.status, t.scope]), [['SHOP-3', 'todo', 'other'], ['SHOP-1', 'needs_input', 'backlog'], ['SHOP-2', 'todo', 'active']]);
   assert.ok(f.sent.every((s) => s.headers.authorization === 'lin_key'));
+  const { filter } = f.sent.at(-1)?.body.variables as { filter: Record<string, unknown> };
+  assert.deepEqual([filter.assignee, filter.labels], [{ isMe: { eq: true } }, { name: { eqIgnoreCase: 'claude' } }]);
+  await new LinearAdapter('k', { ...linearCfg, label: '' }, f).listTickets();
+  const all = (f.sent.at(-1)?.body.variables as typeof f.sent[0]['body'])['filter'] as Record<string, unknown>;
+  assert.deepEqual(Object.keys(all), ['team', 'assignee', 'state'], 'no label set: all tickets assigned to you');
 });
 
 test('Linear: writes the plan without touching the author\'s text, and uses this team\'s label', async () => {
@@ -135,10 +140,23 @@ test('Jira: lists with sprint scope and follows nextPageToken', async () => {
     return { body: nextPageToken ? { issues: [jiraIssue(1)] } : { issues: [jiraIssue(3), jiraIssue(2)], nextPageToken: 'n' } };
   });
   const list = await new JiraAdapter('me@x.io', 'tok', jiraCfg, f).listTickets();
+  assert.ok(f.sent.every((s) => /AND labels = "claude" AND assignee = currentUser\(\)/.test(String(s.body.jql))));
   assert.deepEqual(list.map((t) => [t.id, t.scope]), [['SHOP-3', 'other'], ['SHOP-2', 'backlog'], ['SHOP-1', 'active']], 'in the order Jira ranks them');
   assert.equal(list[2].url, 'https://acme.atlassian.net/browse/SHOP-1');
   assert.equal(list[2].type, 'Bug');
   assert.ok(f.sent.every((s) => s.url === 'https://acme.atlassian.net/rest/api/3/search/jql' && s.headers.authorization === `Basic ${Buffer.from('me@x.io:tok').toString('base64')}`));
+});
+
+test('Jira: without a label it takes all open tickets assigned to you, and creates sub-tickets without one', async () => {
+  const f = api((s) => {
+    if (s.url.includes('createmeta')) return { body: { issueTypes: [{ id: '5', subtask: true }] } };
+    return { body: { issues: [], accountId: 'me', key: 'SHOP-9' } };
+  });
+  const t = new JiraAdapter('e', 't', { ...jiraCfg, label: '' }, f);
+  await t.listTickets();
+  assert.equal(f.sent[0].body.jql, 'project = "SHOP" AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, created ASC');
+  await t.createSubTicket('SHOP-1', { title: 'x', description: 'y' });
+  assert.equal('labels' in (f.sent.at(-1)?.body.fields as object), false);
 });
 
 test('Jira: a sub-task has the type of its parent, which says more than Sub-task', async () => {
@@ -179,11 +197,13 @@ test('Jira: a scoped token goes through the gateway', async () => {
 });
 
 test('Jira: the parent and linked tickets come with their text', async () => {
+  let assigned = true;
   const linked = (n: number) => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: 'Done' } } });
   const f = api((s) => {
     if (s.url.includes('/comment')) return { body: { comments: [{ author: { displayName: 'Ann' }, body: toAdf('Hi **you**'), created: '2026-01-02T00:00:00.000+0000' }], total: 1 } };
     const jql = String(s.body.jql ?? '');
     if (jql.startsWith('key in')) return { body: { issues: [{ key: 'SHOP-8', fields: { description: toAdf('The epic') } }] } };
+    if (jql.includes('assignee')) return { body: { issues: assigned ? [jiraIssue(1)] : [] } };
     if (jql) return { body: { issues: [] } };
     const i = jiraIssue(1);
     return { body: { ...i, fields: { ...i.fields, description: null, parent: linked(8), issuelinks: [{ type: { inward: 'is blocked by', outward: 'blocks' }, inwardIssue: linked(7) }] } } };
@@ -191,6 +211,9 @@ test('Jira: the parent and linked tickets come with their text', async () => {
   const t = await new JiraAdapter('e', 't', jiraCfg, f).getTicket('SHOP-1');
   assert.deepEqual(t.comments.map((c) => [c.author, c.body]), [['Ann', 'Hi **you**']]);
   assert.deepEqual(t.related.map((r) => [r.id, r.relation, r.description]), [['SHOP-8', 'parent', 'The epic'], ['SHOP-7', 'is blocked by', '']]);
+  assert.equal(t.mine, true);
+  assigned = false;
+  assert.equal((await new JiraAdapter('e', 't', jiraCfg, f).getTicket('SHOP-1')).mine, false);
 });
 
 // ---- Text ------------------------------------------------------------------------------
