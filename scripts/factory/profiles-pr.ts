@@ -11,8 +11,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFi
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { getPath, loadConfig } from './config.ts';
 import { validateProfile } from './profile.ts';
+import { branchPrefix } from './workspace.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
@@ -42,9 +42,8 @@ export function openProfilesPr(hub: string, exec: Exec = realExec, now = new Dat
     if (errors.length) throw new Error(`${f}: ${errors.join('; ')}`);
   }
   const base = defaultBranch(hub, exec);
-  const prefix = String(getPath(loadConfig(hub), 'git.branch_prefix') ?? 'claude/');
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').toLowerCase();
-  const branch = `${prefix}profiles-${stamp}`;
+  const branch = `${branchPrefix(hub, 'chore')}profiles-${stamp}`;
   const tmp = path.join(hub, '.factory', 'tmp', `profiles-${stamp}`);
   mkdirSync(path.dirname(tmp), { recursive: true });
   exec('git', ['fetch', '--quiet', 'origin', base], hub);

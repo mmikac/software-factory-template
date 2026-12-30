@@ -82,7 +82,7 @@ Owned by the template (updated by `make factory-update`, not edited in a factory
 
 ## 4. Setup: `make init`
 
-`make init` asks for **everything the factory needs to work**, checks each answer, and writes nothing until all checks pass: nothing has to be set up by hand afterwards. Every question has a default; `ARGS="--answers file.json"` runs it unattended. It runs once; `make add-repo` links another repo later.
+`make init` asks for **everything the factory can't know**: the board and the repos. It checks each answer, and writes nothing until all checks pass: Every question has a default; `ARGS="--answers file.json"` runs it unattended. It runs once; `make add-repo` links another repo later.
 
 | Step | Asks | Checks |
 |---|---|---|
@@ -92,10 +92,18 @@ Owned by the template (updated by `make factory-update`, not edited in a factory
 | 4. Key | Your API key, typed hidden, saved in `.env` (mode 600) | Signs in, finds the board, warns about missing statuses; asks again when refused |
 | 5. Repos | **Every GitHub repo of the project, any number**: URLs or `owner/name`, each with a role (api, web, mobile, infra, lib, other) | Reachable with your `gh` login; default branch |
 | 6. Repo safety | — | Branch protection on the default branch, CI on PRs; warns where missing |
-| 7. Compliance | GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA on or off (OWASP always) | — |
-| 8. Storage | S3 provider (AWS, R2, Spaces, Hetzner, MinIO, other), for the skills and the plan | — |
-| 9. Settings | Code only in the active sprint; tokens per ticket, turns per step, fix rounds; branch prefix; UI port | Whole numbers, valid port and prefix |
-| 10. Write | — | `project.yaml` (with `settings:`), `.mcp.json`; clones every repo into `workspace/` |
+| 7. Write | — | `project.yaml`, `.mcp.json`; clones every repo into `workspace/` |
+
+Everything else has a default and is not asked; you change it in the Factory UI under **Settings** (docs/adr/0016), which saves it in `project.yaml`:
+
+| Setting | Default |
+|---|---|
+| Compliance beyond OWASP: GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA | none |
+| S3-compatible storage: Hetzner, AWS, R2, Spaces, MinIO, other, none | Hetzner |
+| Write code only in the active sprint or cycle | on |
+| Branch prefixes: features, bugs, hotfixes, chores | `feature/`, `bugfix/`, `hotfix/`, `chore/` |
+| Tokens per ticket, turns per step, fix rounds | 2,000,000, 60, 3 |
+| Port of the Factory UI | 4310 |
 
 Then: `make scan` (the scout proposes the profiles as a PR), `make graph`, `make doctor`, `make ui` and `make pick`. Secrets stay out of git and away from agents: the key is in the gitignored `.env`, which only the factory's code reads. Other tools (Sentry, Slack, …) are added as MCP servers with `make connect`.
 
@@ -113,13 +121,11 @@ keys: [SHOP]                    # ticket id prefixes on this board
 repos:
   - { name: shop-api,    owner: org, repo: shop-api,    url: https://github.com/org/shop-api.git, role: api, default_branch: main }
   - { name: shop-web,    owner: org, repo: shop-web,    url: https://github.com/org/shop-web.git, role: web, default_branch: main }
-compliance: [owasp, gdpr]       # owasp is always on
-storage: { provider: r2 }
-settings:                       # merged over factory.config.yaml
-  scope: { code_only_in_active_sprint: true }
-  budgets: { max_tokens_per_ticket: 2000000, max_turns_per_step: 60, max_fix_rounds: 3 }
-  git: { branch_prefix: claude/ }
-  ui: { port: 4310 }
+compliance: [gdpr]              # on top of OWASP, which is always on
+storage: { s3: { provider: hetzner } }
+settings:                       # merged over factory.config.yaml; only what differs from it
+  budgets: { max_fix_rounds: 4 }
+  git: { branches: { bugfix: fix/ } }
 ```
 
 **Which tickets a developer's factory takes:** label `claude`, **assigned to the signed-in user**, and in the active cycle/sprint or the backlog. The `claude-working` label keeps teammates' factories off a ticket in work; a local lock does the same between processes.
@@ -249,7 +255,7 @@ Changelog and tags per repo, staging deploy with migrations, smoke tests, **your
 - **Labels:** `claude` (eligible), `claude-working` (lock), `claude-blocked` (breaker fired).
 - **Linear and Jira from Phase 1:** each factory picks one. Jira sprints play the role of Linear cycles, and the board's statuses are mapped to the factory's in `project.yaml`.
 - **Ticket template:** Context, Acceptance criteria, Questions, Plan (per repo), Test cases, Compliance, Done when.
-- **GitHub** (`scripts/factory/github.ts`): PRs, checks and reviews per linked repo, via `gh` (Phase 1) or a GitHub App installed only on the linked repos (Phase 2). Branches are `<branch_prefix><ticket-id>` in every repo.
+- **GitHub** (`scripts/factory/github.ts`): PRs, checks and reviews per linked repo, via `gh` (Phase 1) or a GitHub App installed only on the linked repos (Phase 2). Branches are `<prefix><ticket-id>` in every repo, e.g. `bugfix/shop-12`: the ticket's label or type decides the prefix, and a ticket keeps its first branch.
 
 ---
 
@@ -309,7 +315,7 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 | **Factory floor** | The stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets, a ticket for its steps, repos, PRs with their CI, budget, timeline and compliance evidence | board and PR mirror, events, budgets, `.factory/evidence/` |
 | **Usage** | Runs, tokens in and out, cost, how often checks passed first time; tokens per step | runs |
 
-The questions chat is the UI's only write. Approving plans, merging and retrying happen in the tracker and GitHub. The server accepts a POST only on the chat routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
+The questions chat and the settings (docs/adr/0016) are the UI's only writes. Approving plans, merging and retrying happen in the tracker and GitHub. The server accepts a POST only on the chat and settings routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
 
 ---
 
@@ -343,7 +349,9 @@ statuses: { todo: Todo, needs_input: Needs input, plan_review: Plan review, read
             in_progress: In progress, in_review: In review, done: Done, released: Released }
 budgets: { max_turns_per_step: 60, max_tokens_per_ticket: 2000000, max_fix_rounds: 3, ci_timeout_minutes: 60 }
 quality: { min_changed_coverage: 80, mutation_testing: false }
-git: { branch_prefix: claude/ }
+git:
+  branches: { feature: feature/, bugfix: bugfix/, hotfix: hotfix/, chore: chore/ }
+  ticket_types: { bug: bugfix, hotfix: hotfix, incident: hotfix, chore: chore, maintenance: chore }   # shortened
 ui: { port: 4300, stale_after_days: 3, sync_seconds: 60 }
 dispatcher: { poll_seconds: 120, max_concurrency: 2 }     # Phase 2
 models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
@@ -356,7 +364,7 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 
 | Target | Does |
 |---|---|
-| `init` | Everything the factory needs, once: tools, tracker, board and key, every repo, compliance, storage, settings; clones the repos |
+| `init` | Everything the factory needs, once: tools, tracker, board and key, every repo; clones the repos. The other settings are in the Factory UI |
 | `add-repo REPO=<owner/name> ROLE=<role>` / `init-clone` / `project` | Link one more repo / clone missing repos again / show the project |
 | `factory-update [TEMPLATE=<url>]` | Merge the template's changes on a new branch, keep the factory's files, `make check`; you open the PR |
 | `connect NAME=<n> URL=<https>` | Add another tool as an MCP server |
@@ -395,7 +403,7 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 ## 20. Rollout phases and their acceptance criteria
 
 ### Phase 1: a factory per project, one ticket end to end (built; the end-to-end run is still to do)
-A factory per project with `make init` (Linear **or Jira**, every GitHub repo, compliance, S3 provider, settings), `make factory-update`, scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (needs you, the questions chat with one summary posted on the ticket, the floor, ticket details, usage), `make pick` run by hand, devcontainer.
+A factory per project with `make init` (Linear **or Jira**, every GitHub repo), settings in the Factory UI, `make factory-update`, scout + profiles PR, cross-repo graphify, workspace with per-ticket worktrees, agents scout / advisor / coder / reviewer / compliance, skills for the main stack (vendored from official skill repos, section 7) and compliance, rules, hooks (guard, Stop), budgets + circuit breaker, `make security`, compliance evidence in PRs, **Factory UI** (needs you, the questions chat with one summary posted on the ticket, the floor, ticket details, usage), `make pick` run by hand, devcontainer.
 **Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input (answered in the UI chat, summary on the ticket) → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced, every step visible in the UI, and no factory file committed into either repo.
 
 ### Phase 2: hands-off

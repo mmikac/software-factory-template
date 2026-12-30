@@ -5,12 +5,16 @@ import { statusOf, STATUSES, type BoardConfig, type FactoryStatus, type PlanSect
 import { replacePlanAdf, toAdf, toMarkdown, type AdfDoc } from './adf.ts';
 import { callJson, TrackerError, type HttpOptions } from './http.ts';
 
-const FIELDS = ['summary', 'status', 'labels', 'created', 'updated'];
+const FIELDS = ['summary', 'status', 'issuetype', 'parent', 'labels', 'created', 'updated'];
 
+interface IssueType {
+  name: string;
+  subtask?: boolean;
+}
 /** What Jira embeds for a linked issue: no description, so it is fetched. */
 interface Linked {
   key: string;
-  fields: { summary: string; status: { name: string } };
+  fields: { summary: string; status: { name: string }; issuetype?: IssueType };
 }
 interface IssueLink {
   type: { inward: string; outward: string };
@@ -19,7 +23,7 @@ interface IssueLink {
 }
 interface Issue {
   key: string;
-  fields: { summary: string; status: { name: string }; labels: string[]; created: string; updated: string; description?: AdfDoc | null; parent?: Linked; subtasks?: Linked[]; issuelinks?: IssueLink[] };
+  fields: { summary: string; status: { name: string }; issuetype?: IssueType; labels: string[]; created: string; updated: string; description?: AdfDoc | null; parent?: Linked; subtasks?: Linked[]; issuelinks?: IssueLink[] };
 }
 interface Comment {
   author?: { displayName?: string };
@@ -81,12 +85,14 @@ export class JiraAdapter implements TrackerAdapter {
 
   private ticket(i: Issue, scope: Ticket['scope']): Ticket {
     const f = i.fields;
+    const type = (f.issuetype?.subtask && f.parent?.fields.issuetype) || f.issuetype;
     return {
       id: i.key,
       title: f.summary,
       url: `https://${this.cfg.board.site}/browse/${i.key}`,
       status: statusOf(f.status.name, this.cfg.statuses),
       statusName: f.status.name,
+      type: type?.name,
       labels: f.labels,
       scope,
       createdAt: iso(f.created),
@@ -109,7 +115,7 @@ export class JiraAdapter implements TrackerAdapter {
   }
 
   async getTicket(id: string): Promise<TicketDetail> {
-    const [issue, scope] = await Promise.all([this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description', 'parent', 'subtasks', 'issuelinks'].join(',')}`)), this.scopes(`key = ${quote(id)}`)]);
+    const [issue, scope] = await Promise.all([this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description', 'subtasks', 'issuelinks'].join(',')}`)), this.scopes(`key = ${quote(id)}`)]);
     const comments: TicketDetail['comments'] = [];
     for (let startAt = 0; ; ) {
       const page = await this.call<{ comments: Comment[]; total: number }>('GET', this.issue(id, `/comment?orderBy=created&maxResults=100&startAt=${startAt}`));

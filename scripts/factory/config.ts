@@ -4,7 +4,7 @@
 // factory.config.yaml belongs to the template (make factory-update merges it);
 // project.yaml belongs to this factory, so updates never touch your answers.
 //
-//   node scripts/factory/config.ts get git.branch_prefix
+//   node scripts/factory/config.ts get git.branches.feature
 // Prints the value (objects/arrays as JSON) and exits 0; exits 1 if missing.
 
 import { existsSync, readFileSync } from 'node:fs';

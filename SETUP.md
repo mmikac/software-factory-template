@@ -25,7 +25,7 @@ make check       # lint, typecheck and the factory's own tests
 ```
 
 ## 2. `make init` (once)
-Asks everything the factory needs, checks it, and only then writes anything. Press Enter to accept a default.
+Asks only what it can't know: your board and your repos. It checks the answers, and only then writes anything. Press Enter to accept a default.
 
 | Question | Example / default |
 |---|---|
@@ -34,14 +34,23 @@ Asks everything the factory needs, checks it, and only then writes anything. Pre
 | Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` (a pasted link works too) + `SHOP` |
 | Your tracker API key (typed hidden; signs in and checks the board right away) | see section 4.1 |
 | Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
-| Compliance beyond OWASP: gdpr, soc2-iso27001, pci-dss, hipaa | `gdpr` |
-| S3-compatible storage provider | `r2` |
-| Backlog tickets refine-only, code only in the active sprint/cycle | yes |
-| Budgets: tokens per ticket, turns per step, fix rounds before the circuit breaker | 2M, 60, 3 |
-| Branch prefix for ticket branches | `claude/` |
-| Factory UI port | 4310 |
 
-It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login (reachable, default branch, branch protection, CI), warning where protection or CI is missing. Then it writes, at the factory's root, `project.yaml` (the project, plus a `settings:` block with your answers, layered over the template's defaults in `factory.config.yaml`) and `.mcp.json` (the agents' code graph server). **Commit both**, so your team shares the factory. The key goes into `.env` (gitignored, readable by you only). It clones the repos into `workspace/` (gitignored). Nothing is written into your repos. Non-interactive: `make init ARGS="--answers answers.json"` (fields: see `Answers` in `scripts/factory/init.ts`; the key comes from `.env` or the environment).
+Everything else has a default. Change it any time in the Factory UI: `make ui`, then **Settings** (docs/adr/0016).
+
+| Setting | Default |
+|---|---|
+| Compliance beyond OWASP: GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA | none: **switch on what applies to your project before the first ticket** |
+| S3-compatible storage provider | Hetzner |
+| Write code only in the active sprint or cycle (backlog tickets are refined only) | on |
+| Branch prefixes for features, bugs, hotfixes and chores | `feature/`, `bugfix/`, `hotfix/`, `chore/` |
+| Budgets: tokens per ticket, turns per step, fix rounds before the circuit breaker | 2M, 60, 3 |
+| Factory UI port (used at the next `make ui`) | 4310 |
+
+They are saved in `project.yaml`: commit it to share them.
+
+**Branch names** follow the ticket, e.g. `bugfix/shop-12`: its label or Jira issue type decides (a label wins; a sub-task counts as its parent's type). Bug or defect → `bugfix/`; hotfix or incident → `hotfix/`; chore, maintenance, tech debt or refactoring → `chore/`; anything else, such as Story or Task → `feature/`. On Linear, use labels. If your board uses other names, map them in `project.yaml`: `settings: { git: { ticket_types: { fehler: bugfix } } }`. A ticket keeps the branch it started with.
+
+It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login (reachable, default branch, branch protection, CI), warning where protection or CI is missing. Then it writes, at the factory's root, `project.yaml` (the project; its `settings:` are layered over the template's defaults in `factory.config.yaml`) and `.mcp.json` (the agents' code graph server). **Commit both**, so your team shares the factory. The key goes into `.env` (gitignored, readable by you only). It clones the repos into `workspace/` (gitignored). Nothing is written into your repos. Non-interactive: `make init ARGS="--answers answers.json"` (fields: see `Answers` in `scripts/factory/init.ts`; the key comes from `.env` or the environment).
 
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
@@ -79,7 +88,7 @@ When the advisor needs answers before it can plan, `make pick` posts one short n
 - `make skills-update [S=valkey]`: shows what changed upstream in the vendored skills; apply it as a reviewed PR.
 
 ### 2.6 Template updates: `make factory-update`
-The first time, give the template's URL: `make factory-update TEMPLATE=https://github.com/<owner>/software-factory-template.git`; after that, `make factory-update`. It merges the template's latest `main` on a new branch (`claude/template-update-<date>`), keeps your `project.yaml`, `.mcp.json` and `profiles/`, installs dependencies if needed and runs `make check`. Review it, push the branch and merge it as a PR. Don't edit the template's own files in a factory: local changes to them become merge conflicts (docs/adr/0012).
+The first time, give the template's URL: `make factory-update TEMPLATE=https://github.com/<owner>/software-factory-template.git`; after that, `make factory-update`. It merges the template's latest `main` on a new branch (`chore/template-update-<date>`), keeps your `project.yaml`, `.mcp.json` and `profiles/`, installs dependencies if needed and runs `make check`. Review it, push the branch and merge it as a PR. Don't edit the template's own files in a factory: local changes to them become merge conflicts (docs/adr/0012).
 
 ## 3. The board (Linear or Jira)
 Sections 3.1–3.3 are for Linear; 3.4 says what differs for Jira.

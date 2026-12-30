@@ -20,13 +20,15 @@ test('readProject reads project.yaml at the factory root, and says what to do wi
   assert.throws(() => readProject(f), /make init/);
   writeFileSync(path.join(f, 'project.yaml'), 'name: shop\ntracker: jira\nboard: { site: a.atlassian.net, project: SHOP }\nkeys: [shop]\nrepos: []\n');
   const p = readProject(f);
-  assert.deepEqual([p.name, p.tracker, p.keys, p.compliance], ['shop', 'jira', ['SHOP'], []]);
+  assert.deepEqual([p.name, p.tracker, p.keys, p.compliance, p.storage], ['shop', 'jira', ['SHOP'], [], 'hetzner']);
+  writeFileSync(path.join(f, 'project.yaml'), 'name: shop\ntracker: jira\nrepos: []\nstorage: { s3: { provider: none } }\n');
+  assert.equal(readProject(f).storage, 'none');
   writeFileSync(path.join(f, 'project.yaml'), 'tracker: trello\nrepos: []\n');
   assert.throws(() => readProject(f), /tracker must be linear or jira/);
 });
 
 test('checkTicket accepts only ids on this board', () => {
-  const p = { name: 'shop', tracker: 'linear' as const, board: {}, keys: ['SHOP'], repos: [], compliance: [] };
+  const p = { name: 'shop', tracker: 'linear' as const, board: {}, keys: ['SHOP'], repos: [], compliance: [], storage: 'none' };
   checkTicket(p, 'shop-3');
   assert.throws(() => checkTicket(p, 'OPS-1'), /not on this project's board/);
   assert.throws(() => checkTicket(p, 'nope'), /not a ticket id/);

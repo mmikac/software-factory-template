@@ -9,7 +9,8 @@
 // Layout:  workspace/<repo>/                       clone (read-only reference)
 //          workspace/.worktrees/<TICKET>/<repo>/   one worktree per repo the ticket touches
 //          workspace/.worktrees/<TICKET>/ticket.json
-// Each worktree is on <branch_prefix><ticket>, from origin/<default branch>.
+// Each worktree is on <prefix><ticket>, from origin/<default branch>; the kind of ticket
+// (feature, bugfix, hotfix, chore) decides the prefix.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,9 @@ import { agentEnv } from './env.ts';
 import { workspaceRoot, worktreesRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
 import { checkTicket, readProject, type Project, type RepoLink } from './project.ts';
+import { openStore } from './store.ts';
+import type { Ticket } from './tracker/adapter.ts';
+import { openTracker } from './tracker/index.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
@@ -45,9 +49,30 @@ export function ticketDir(hub: string, ticket: string): string {
   return path.join(worktreesRoot(hub), ticket.toUpperCase());
 }
 
-export function branchFor(hub: string, ticket: string): string {
-  const prefix = String(getPath(loadConfig(hub), 'git.branch_prefix') ?? 'claude/');
-  return `${prefix}${ticket.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+/** Most urgent first: a bug that is also labelled hotfix is a hotfix. */
+const KINDS = ['hotfix', 'bugfix', 'chore', 'feature'] as const;
+type Kind = (typeof KINDS)[number];
+export type TicketKind = Pick<Ticket, 'type' | 'labels'>;
+
+export function branchPrefix(hub: string, kind: Kind): string {
+  return String(getPath(loadConfig(hub), `git.branches.${kind}`) ?? `${kind}/`);
+}
+
+/** A label says more than the type; what neither of them tells is a feature. */
+function kindOf(hub: string, t: TicketKind): Kind {
+  const kinds = new Map(Object.entries((getPath(loadConfig(hub), 'git.ticket_types') ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
+  const of = (names: string[]): Kind | undefined => {
+    const found = names.map((n) => kinds.get(n.toLowerCase()));
+    return KINDS.find((k) => found.includes(k));
+  };
+  return of(t.labels) ?? of(t.type ? [t.type] : []) ?? 'feature';
+}
+
+/** The ticket's branch: the one it already has, or a new one for what kind of ticket it is. */
+export function branchFor(hub: string, ticket: string, about: TicketKind = { labels: [] }): string {
+  const id = ticket.toUpperCase();
+  const known = openStore(hub).prepare('SELECT branch FROM branches WHERE ticket = ?').get(id) as { branch: string } | undefined;
+  return known?.branch ?? `${branchPrefix(hub, kindOf(hub, about))}${id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
 
 function pickRepos(p: Project, wanted: string[]): RepoLink[] {
@@ -65,13 +90,13 @@ export interface WtResult {
   setupWarnings: string[];
 }
 
-export function createWorktrees(hub: string, ticket: string, wanted: string[] = [], exec: Exec = realExec, shell = realShell): WtResult {
+export function createWorktrees(hub: string, ticket: string, wanted: string[] = [], exec: Exec = realExec, shell = realShell, about?: TicketKind): WtResult {
   const p = readProject(hub);
   checkTicket(p, ticket);
   const repos = pickRepos(p, wanted);
   const ws = workspaceRoot(hub);
   const dir = ticketDir(hub, ticket);
-  const branch = branchFor(hub, ticket);
+  const branch = branchFor(hub, ticket, about);
   const res: WtResult = { dir, branch, created: [], existing: [], setupWarnings: [] };
   mkdirSync(dir, { recursive: true });
   for (const r of repos) {
@@ -92,6 +117,7 @@ export function createWorktrees(hub: string, ticket: string, wanted: string[] = 
       ? exec('git', ['worktree', 'add', '--quiet', target, branch], clone)
       : exec('git', ['worktree', 'add', '--quiet', '-b', branch, target, `origin/${base}`], clone);
     if (add.status !== 0) throw new Error(`git worktree add for ${r.name} failed: ${add.out}`);
+    openStore(hub).prepare('INSERT OR IGNORE INTO branches (ticket, branch) VALUES (?, ?)').run(ticket.toUpperCase(), branch);
     res.created.push(r.name);
     const { profile, errors } = readProfile(hub, r.name);
     if (!profile) res.setupWarnings.push(`${r.name}: ${errors.join('; ')}; no setup run`);
@@ -197,7 +223,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [cmd, ticket, ...rest] = process.argv.slice(2);
   try {
     if (cmd === 'wt' && ticket) {
-      const r = createWorktrees(hub, ticket, (rest[0] ?? '').split(',').filter(Boolean));
+      const about = await openTracker(hub).getTicket(ticket.toUpperCase());
+      const r = createWorktrees(hub, ticket, (rest[0] ?? '').split(',').filter(Boolean), undefined, undefined, about);
       console.log(`Ticket ${ticket.toUpperCase()}, branch ${r.branch}`);
       for (const n of r.created) console.log(`  created  ${path.join(r.dir, n)}`);
       for (const n of r.existing) console.log(`  exists   ${path.join(r.dir, n)}`);

@@ -8,15 +8,15 @@
 //
 // It asks once for everything the factory needs:
 //   1. checks the tools (git, Claude Code, gh and its login)
-//   2. the tracker (Linear or Jira), its board and your API key, tested right away; every GitHub repo (any number),
-//      compliance standards, storage provider
-//   3. the factory's settings: scope, budgets, branch prefix, UI port
+//   2. the tracker (Linear or Jira), its board and your API key, tested right away
+//   3. every GitHub repo (any number)
+// Everything else has a default that people change in the Factory UI's Settings (settings.ts).
 // The key goes into .env (gitignored, mode 600); only the factory's own code reads it.
 // Then it checks each repo with your gh login (reachable, default branch, branch
 // protection, CI), writes project.yaml and .mcp.json at the factory's root, and
 // clones the repos into workspace/ (gitignored). Nothing is written into the repos.
 //
-// Your answers live in project.yaml (settings: overrides factory.config.yaml), so
+// Your answers live in project.yaml, so
 // `make factory-update` can merge template changes without touching them (docs/adr/0012).
 
 import { spawnSync } from 'node:child_process';
@@ -25,33 +25,23 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { parseDocument, stringify } from 'yaml';
+import { Document, parseDocument } from 'yaml';
 import { getPath, loadConfig } from './config.ts';
 import { trackerKeys, type TrackerKeys } from './env.ts';
 import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
-import { readProject, type RepoLink, type Tracker } from './project.ts';
+import { DEFAULT_STORAGE, readProject, type RepoLink, type Tracker } from './project.ts';
+import { applySettings, checkSettings, defaultsOf } from './settings.ts';
 import type { BoardConfig, FactoryStatus } from './tracker/adapter.ts';
 import { TrackerError } from './tracker/http.ts';
 import { connect, missingKeys } from './tracker/index.ts';
 
 export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
-export const COMPLIANCE = ['gdpr', 'soc2-iso27001', 'pci-dss', 'hipaa'] as const;
-export const STORAGE = ['aws', 'r2', 'spaces', 'hetzner', 'minio', 'other', 'none'] as const;
 export const PROJECT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 export interface RepoAnswer {
   url: string;
   role: string;
-}
-
-export interface Settings {
-  codeOnlyInActiveSprint: boolean;
-  maxTokensPerTicket: number;
-  maxTurnsPerStep: number;
-  maxFixRounds: number;
-  branchPrefix: string;
-  uiPort: number;
 }
 
 export interface Answers {
@@ -63,20 +53,9 @@ export interface Answers {
   jiraSite?: string;
   jiraProject?: string;
   repos: RepoAnswer[];
-  /** Beyond OWASP + secure coding, which always apply. */
-  compliance: string[];
-  storage: string;
-  settings: Settings;
+  /** Settings that differ from their default, by id (SETTINGS in settings.ts). Only from an answers file. */
+  settings: Record<string, unknown>;
 }
-
-export const DEFAULT_SETTINGS: Settings = {
-  codeOnlyInActiveSprint: true,
-  maxTokensPerTicket: 2_000_000,
-  maxTurnsPerStep: 60,
-  maxFixRounds: 3,
-  branchPrefix: 'claude/',
-  uiPort: 4310,
-};
 
 export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
 
@@ -153,14 +132,11 @@ export function validate(a: Answers): string[] {
   }
   if (!a.repos.length) errors.push('link at least one GitHub repo');
   errors.push(...validateRepos(a.repos));
-  for (const c of a.compliance) if (!(COMPLIANCE as readonly string[]).includes(c)) errors.push(`compliance '${c}': one of ${COMPLIANCE.join(', ')}`);
-  if (!(STORAGE as readonly string[]).includes(a.storage)) errors.push(`storage '${a.storage}': one of ${STORAGE.join(', ')}`);
-  const s = a.settings;
-  for (const [k, v] of Object.entries({ maxTokensPerTicket: s.maxTokensPerTicket, maxTurnsPerStep: s.maxTurnsPerStep, maxFixRounds: s.maxFixRounds })) {
-    if (!Number.isInteger(v) || v < 1) errors.push(`${k}: a whole number above 0`);
+  try {
+    checkSettings(a.settings);
+  } catch (e) {
+    errors.push((e as Error).message);
   }
-  if (!Number.isInteger(s.uiPort) || s.uiPort < 1024 || s.uiPort > 65535) errors.push('UI port: 1024 to 65535');
-  if (!/^[a-z0-9][a-z0-9._/-]*\/$/.test(s.branchPrefix)) errors.push(`branch prefix '${s.branchPrefix}': lowercase, ending in /, e.g. claude/`);
   return errors;
 }
 
@@ -190,33 +166,28 @@ export function checkRepo(answer: RepoAnswer, run: Run = realRun): RepoCheck {
   return { link, reachable: true, warnings };
 }
 
-export function projectYaml(a: Answers, repos: RepoLink[]): string {
+export function projectYaml(a: Answers, repos: RepoLink[], defaultOf: ReturnType<typeof defaultsOf>): string {
   const board = a.tracker === 'linear' ? { team: a.linearTeam } : { site: a.jiraSite, project: a.jiraProject };
   const key = a.tracker === 'linear' ? a.linearTeam : a.jiraProject;
-  const s = a.settings;
-  const doc = {
+  const doc = new Document({
     name: a.name,
     tracker: a.tracker,
     board,
     keys: [key],
     assignee: 'me',
     repos,
-    compliance: a.compliance,
-    storage: { s3: { provider: a.storage } },
-    settings: {
-      scope: { code_only_in_active_sprint: s.codeOnlyInActiveSprint },
-      budgets: { max_tokens_per_ticket: s.maxTokensPerTicket, max_turns_per_step: s.maxTurnsPerStep, max_fix_rounds: s.maxFixRounds },
-      git: { branch_prefix: s.branchPrefix },
-      ui: { port: s.uiPort },
-    },
-  };
+    compliance: [],
+    storage: { s3: { provider: DEFAULT_STORAGE } },
+  });
+  applySettings(doc, checkSettings(a.settings), defaultOf);
   return (
     `# This factory's project, written by \`make init\` (spec section 4). It belongs to this factory:\n` +
     '# `make factory-update` never changes it. Edit it by hand if you like; keys are the ticket prefixes.\n' +
     '# OWASP and secure coding always apply; compliance lists the extra standards.\n' +
+    '# The common choices are in the Factory UI: make ui, then Settings. They are saved here.\n' +
     '# settings: override the template defaults in factory.config.yaml (same keys).\n' +
     "# Optional: settings.statuses maps the factory statuses to this board's names.\n" +
-    stringify(doc)
+    doc.toString()
   );
 }
 
@@ -265,7 +236,7 @@ export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boo
   const unreachable = checks.filter((c) => !c.reachable).map((c) => c.link.url);
   if (unreachable.length) throw new Error(`can't reach with your gh login: ${unreachable.join(', ')}`);
 
-  writeFileSync(projectFile(factory), projectYaml(a, checks.map((c) => c.link)));
+  writeFileSync(projectFile(factory), projectYaml(a, checks.map((c) => c.link), defaultsOf(factory)));
   writeFileSync(mcpFile(factory), mcpJson());
   mkdirSync(profilesDir(factory), { recursive: true });
   writeFileSync(path.join(profilesDir(factory), '.gitkeep'), '');
@@ -297,14 +268,6 @@ async function choose(ask: Ask, q: string, options: readonly string[], fallback:
     const v = (await ask(`${q} (${options.join(' / ')})`, fallback)).toLowerCase();
     if (options.includes(v)) return v;
     console.log(`  please answer one of: ${options.join(', ')}`);
-  }
-}
-
-async function number(ask: Ask, q: string, fallback: number): Promise<number> {
-  for (;;) {
-    const v = Number((await ask(q, String(fallback))).replace(/[_,\s]/g, ''));
-    if (Number.isInteger(v) && v > 0) return v;
-    console.log('  please enter a whole number above 0');
   }
 }
 
@@ -392,7 +355,7 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
     if (!PROJECT_NAME.test(name)) console.log('  lowercase letters, digits and dashes, starting with a letter');
   }
   const tracker = (await choose(ask, 'Tracker', ['linear', 'jira'], 'linear')) as Tracker;
-  const a: Answers = { name, tracker, repos: [], compliance: [], storage: 'none', settings: { ...DEFAULT_SETTINGS } };
+  const a: Answers = { name, tracker, repos: [], settings: {} };
   if (tracker === 'linear') {
     a.linearTeam = await askBoardKey(ask, LINEAR_TEAM);
   } else {
@@ -428,24 +391,15 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
     a.repos.push({ url, role });
   }
 
-  const comp = await ask(`Compliance beyond OWASP, comma-separated (${COMPLIANCE.join(', ')}); empty for none`, '');
-  a.compliance = comp.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  a.storage = await choose(ask, 'S3-compatible storage provider', STORAGE, 'none');
-
-  console.log('\nFactory settings.');
-  const s = a.settings;
-  s.codeOnlyInActiveSprint = (await choose(ask, 'Backlog tickets: refine only, write code only in the active sprint/cycle?', ['yes', 'no'], 'yes')) === 'yes';
-  s.maxTokensPerTicket = await number(ask, 'Token budget per ticket (input + output + cache writes)', s.maxTokensPerTicket);
-  s.maxTurnsPerStep = await number(ask, 'Max turns per step', s.maxTurnsPerStep);
-  s.maxFixRounds = await number(ask, 'Failed fix rounds before the circuit breaker stops a ticket', s.maxFixRounds);
-  s.branchPrefix = await ask('Branch prefix for ticket branches', s.branchPrefix);
-  s.uiPort = await number(ask, 'Port for the Factory UI', s.uiPort);
   return { answers: a, checks };
 }
 
 function readAnswers(file: string): Answers {
   const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<Answers>;
-  return { repos: [], compliance: [], storage: 'none', ...raw, settings: { ...DEFAULT_SETTINGS, ...raw.settings } } as Answers;
+  const known = ['name', 'tracker', 'linearTeam', 'jiraSite', 'jiraProject', 'repos', 'settings'];
+  const unknown = Object.keys(raw).filter((k) => !known.includes(k));
+  if (unknown.length) throw new Error(`${file}: unknown ${unknown.join(', ')} (known: ${known.join(', ')})`);
+  return { repos: [], settings: {}, ...raw } as Answers;
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -526,6 +480,7 @@ async function main(): Promise<void> {
     if (missing.length) console.log(`  warning: ${missing.join(' and ')} not set: put it in .env, then make doctor`);
     else for (const line of await checkBoard(factory, answers, trackerKeys(factory))) console.log(line);
   }
+  console.log('  settings: the defaults (OWASP only, Hetzner storage, budgets, branch names). Change them any time in make ui > Settings');
   console.log('\nNext:');
   console.log('  1. on the board: the claude labels and the factory statuses (SETUP.md section 3)');
   console.log('  2. make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)');

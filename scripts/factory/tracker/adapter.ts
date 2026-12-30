@@ -12,6 +12,8 @@ export interface Ticket {
   /** The factory status its board status maps to; undefined for any other board status. */
   status?: FactoryStatus;
   statusName: string;
+  /** Jira's issue type (a sub-task's is its parent's). Linear has none: labels say it there. */
+  type?: string;
   labels: string[];
   /** In the active cycle / open sprint, in the backlog, or planned elsewhere. */
   scope: 'active' | 'backlog' | 'other';

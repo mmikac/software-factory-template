@@ -15,7 +15,7 @@ before(() => {
   hub = mkdtempSync(path.join(tmpdir(), 'doctor-hub-'));
   prevWs = process.env.FACTORY_WORKSPACE;
   process.env.FACTORY_WORKSPACE = `${hub}.ws`;
-  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\n');
+  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branches: { chore: chore/ }\n');
   const dir = hub;
   mkdirSync(path.join(dir, 'profiles'), { recursive: true });
   writeFileSync(

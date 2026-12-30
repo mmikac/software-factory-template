@@ -1,7 +1,8 @@
 # Software factory defaults (docs/factory/SPEC.md section 15). Owned by the template:
 # don't edit it in a factory (make factory-update merges new versions of it).
 # This factory's own choices go in project.yaml (written by `make init`), whose
-# `settings:` block is merged over this file (scope, budgets, git, ui, statuses...).
+# `settings:` block is merged over this file (scope, budgets, git, ui, statuses...). The
+# Factory UI's Settings edit the common ones there.
 # Everything marked (Phase N) is read by code that is not built yet.
 
 scope:
@@ -13,7 +14,22 @@ lock_label: claude-working # set on pickup, removed at the end
 blocked_label: claude-blocked  # circuit breaker fired; needs a human
 
 git:
-  branch_prefix: claude/   # ticket branches are <prefix><ticket-id>, e.g. claude/eng-123
+  branches:                # a ticket's branch is <prefix><ticket-id>, e.g. bugfix/eng-123
+    feature: feature/
+    bugfix: bugfix/
+    hotfix: hotfix/
+    chore: chore/          # also the factory's own PRs (profiles, template updates)
+  ticket_types:            # Jira issue type or label (any case) -> kind of branch; everything else is a feature
+    bug: bugfix
+    defect: bugfix
+    hotfix: hotfix
+    incident: hotfix
+    chore: chore
+    maintenance: chore
+    tech debt: chore
+    tech-debt: chore
+    refactor: chore
+    refactoring: chore
 
 # Factory status -> board status name (default for every project). Create these on the board (SETUP.md).
 statuses:

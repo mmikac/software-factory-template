@@ -178,7 +178,7 @@ test('Todo: the advisor gets the whole ticket and its answer becomes the plan on
   const o = await w.pick('');
   assert.equal(o.state, 'waiting');
   assert.equal(w.board.t.status, 'plan_review');
-  for (const text of ['Newest first please', 'All order screens', 'AC2: totals are right', 'gdpr']) assert.ok(w.runs[0].prompt.includes(text), text);
+  for (const text of ['Newest first please', 'All order screens', 'AC2: totals are right', 'gdpr', 'provider: hetzner']) assert.ok(w.runs[0].prompt.includes(text), text);
   assert.match(w.board.t.description, /## Context\nWhy/);
   assert.match(w.board.t.description, /\*\*Repos:\*\* `api`[\s\S]*- AC1-T1 \(unit, api\): lists orders\n- AC2-T1/);
   assert.deepEqual(w.board.t.labels, ['claude'], 'the lock label is gone');
@@ -233,7 +233,7 @@ test('Ready for dev: code, checks, review, PR and CI, without a compliance run f
   assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer']);
   assert.deepEqual(w.runs[0].allow, ['Bash(npm test:*)']);
   assert.match(w.runs[1].prompt, /AC1-T1 lists orders/, 'the reviewer gets the diff');
-  assert.equal(git(originOf('api'), 'rev-parse', 'claude/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
+  assert.equal(git(originOf('api'), 'rev-parse', 'feature/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
   const body = readFileSync(path.join(factory, '.factory', 'runs', 'pr-SHOP-1-api.md'), 'utf8');
   for (const part of ['## Plan', '- `npm test`: passed', 'no separate compliance review was run', 'Security checks']) assert.ok(body.includes(part), part);
   assert.deepEqual(readEvents(factory).at(-1)?.prs, { api: 'https://github.com/acme/api/pull/1' });
@@ -339,7 +339,7 @@ test('a moved base is merged once the branch was pushed; nothing is force-pushed
   assert.equal((await again.pick()).state, 'waiting');
   assert.match(again.runs[0].prompt, /ann: Rename it/);
   assert.ok(existsSync(path.join(tree('api'), 'new.txt')));
-  assert.equal(git(originOf('api'), 'rev-parse', 'claude/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
+  assert.equal(git(originOf('api'), 'rev-parse', 'feature/shop-1'), git(tree('api'), 'rev-parse', 'HEAD'));
   await assert.rejects(again.pick(), /waits for your review/, 'the same feedback is not worked on twice');
 });
 

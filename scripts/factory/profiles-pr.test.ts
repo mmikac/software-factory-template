@@ -21,7 +21,7 @@ test('opens the scanned profiles as a PR from a new branch, leaving the working 
   mkdirSync(origin);
   git(origin, 'init', '-q', '--bare', '-b', 'main');
   git(base, 'clone', '-q', origin, 'hub');
-  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\n');
+  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branches: { chore: chore/ }\n');
   git(hub, 'add', '.');
   git(hub, 'commit', '-q', '-m', 'init');
   git(hub, 'push', '-q', 'origin', 'main');
@@ -40,7 +40,7 @@ test('opens the scanned profiles as a PR from a new branch, leaving the working 
   };
   const res = openProfilesPr(hub, exec, new Date('2026-12-20T10:00:00Z'));
 
-  assert.equal(res.branch, 'claude/profiles-20261220t100000');
+  assert.equal(res.branch, 'chore/profiles-20261220t100000');
   assert.equal(res.pr, 'https://github.com/acme/hub/pull/7');
   assert.deepEqual(gh[0].slice(0, 5), ['pr', 'create', '--base', 'main', '--head']);
   assert.match(git(origin, 'show', `${res.branch}:profiles/api.yaml`), /approved: false/);

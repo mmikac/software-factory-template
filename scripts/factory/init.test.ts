@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 import { getPath, loadConfig } from './config.ts';
 import { readProject } from './project.ts';
-import { DEFAULT_SETTINGS, addRepo, checkRepo, checkTools, init, interview, jiraSite, parseRepo, saveKeys, signIn, validate, type Answers, type Run } from './init.ts';
+import { defaultsOf } from './settings.ts';
+import { addRepo, checkRepo, checkTools, init, interview, jiraSite, parseRepo, projectYaml, saveKeys, signIn, validate, type Answers, type Run } from './init.ts';
 import { TrackerError } from './tracker/http.ts';
 
 const answers = (over: Partial<Answers> = {}): Answers => ({
@@ -19,9 +20,7 @@ const answers = (over: Partial<Answers> = {}): Answers => ({
     { url: 'https://github.com/acme/shop-api', role: 'api' },
     { url: 'acme/shop-web', role: 'web' },
   ],
-  compliance: ['gdpr'],
-  storage: 'r2',
-  settings: { ...DEFAULT_SETTINGS },
+  settings: {},
   ...over,
 });
 
@@ -43,7 +42,7 @@ function fakeGh(opts: { missing?: string[]; unprotected?: string[]; noCi?: strin
 /** An empty factory folder with the template's factory.config.yaml, and its workspace. */
 function factory(): string {
   const f = mkdtempSync(path.join(tmpdir(), 'factory-'));
-  writeFileSync(path.join(f, 'factory.config.yaml'), 'budgets:\n  max_fix_rounds: 3\n  max_turns_per_step: 60\ngit:\n  branch_prefix: claude/\nlabel: claude\n');
+  writeFileSync(path.join(f, 'factory.config.yaml'), 'budgets:\n  max_fix_rounds: 3\n  max_turns_per_step: 60\ngit:\n  branches: { feature: feature/ }\nlabel: claude\n');
   process.env.FACTORY_WORKSPACE = path.join(f, 'workspace');
   return f;
 }
@@ -73,10 +72,9 @@ test('validate catches bad names, keys, repos, roles, duplicates and settings', 
   assert.match(validate(answers({ repos: [] })).join(), /at least one/);
   assert.match(validate(answers({ repos: [{ url: 'acme/a', role: 'api' }, { url: 'other/a', role: 'web' }] })).join(), /two repos are named a/);
   assert.match(validate(answers({ repos: [{ url: 'acme/a', role: 'backend' }] })).join(), /role 'backend'/);
-  assert.match(validate(answers({ compliance: ['iso9001'] })).join(), /compliance 'iso9001'/);
-  assert.match(validate(answers({ settings: { ...DEFAULT_SETTINGS, maxFixRounds: 0 } })).join(), /maxFixRounds/);
-  assert.match(validate(answers({ settings: { ...DEFAULT_SETTINGS, uiPort: 80 } })).join(), /UI port/);
-  assert.match(validate(answers({ settings: { ...DEFAULT_SETTINGS, branchPrefix: 'Claude' } })).join(), /branch prefix/);
+  assert.match(validate(answers({ settings: { compliance: ['iso9001'] } })).join(), /Compliance standards: any of gdpr/);
+  assert.match(validate(answers({ settings: { maxFixRounds: 0 } })).join(), /Fix rounds: a whole number/);
+  assert.match(validate(answers({ settings: { nope: 1 } })).join(), /unknown setting: nope/);
 });
 
 test('checkRepo reads the default branch and warns about protection and CI', () => {
@@ -92,7 +90,7 @@ test('init writes project.yaml and .mcp.json at the root, clones every repo into
   const f = factory();
   try {
     const { run, calls } = fakeGh();
-    const res = init(f, answers({ settings: { ...DEFAULT_SETTINGS, maxFixRounds: 5, branchPrefix: 'bot/' } }), { run });
+    const res = init(f, answers({ settings: { maxFixRounds: 5, maxTurnsPerStep: 60, branchFeature: 'feat/', storage: 'r2' } }), { run });
     const proj = parse(readFileSync(path.join(f, 'project.yaml'), 'utf8')) as Record<string, unknown>;
     assert.deepEqual([proj.name, proj.tracker, proj.board, proj.keys], ['shop', 'linear', { team: 'SHOP' }, ['SHOP']]);
     assert.deepEqual(
@@ -110,7 +108,8 @@ test('init writes project.yaml and .mcp.json at the root, clones every repo into
     assert.equal(res.workspace, path.join(f, 'workspace'));
     // The answers override the template's defaults without editing factory.config.yaml.
     const cfg = loadConfig(f);
-    assert.deepEqual([getPath(cfg, 'budgets.max_fix_rounds'), getPath(cfg, 'git.branch_prefix'), getPath(cfg, 'label')], [5, 'bot/', 'claude']);
+    assert.deepEqual([getPath(cfg, 'budgets.max_fix_rounds'), getPath(cfg, 'git.branches.feature'), getPath(cfg, 'label')], [5, 'feat/', 'claude']);
+    assert.deepEqual(proj.settings, { budgets: { max_fix_rounds: 5 }, git: { branches: { feature: 'feat/' } } }, 'only what differs from the template');
     assert.match(readFileSync(path.join(f, 'factory.config.yaml'), 'utf8'), /max_fix_rounds: 3/, 'template file untouched');
     assert.throws(() => init(f, answers(), { run }), /already set up/);
   } finally {
@@ -157,15 +156,14 @@ test('add-repo links one more repo, keeps the comments and refuses duplicates', 
   }
 });
 
-test('interview takes any number of repos, re-asks on bad input and asks the settings', async () => {
+test('interview takes any number of repos, re-asks on bad input, and asks no settings', async () => {
   const replies = [
     '', // project name: default
     'linear', 'shop',
     'acme/a', 'api', 'not a repo', 'acme/gone', 'web', 'acme/b', 'web', 'acme/c', 'lib', '',
-    'gdpr, hipaa', 'aws',
-    'no', '', '40', 'x', '4', '', '5000',
   ];
-  const ask = async (_q: string, fallback: string): Promise<string> => replies.shift() || fallback;
+  const asked: string[] = [];
+  const ask = async (q: string, fallback: string): Promise<string> => (asked.push(q), replies.shift() || fallback);
   const log = console.log;
   console.log = () => {};
   try {
@@ -173,8 +171,10 @@ test('interview takes any number of repos, re-asks on bad input and asks the set
     assert.deepEqual([a.name, a.linearTeam], ['shop', 'SHOP']);
     assert.deepEqual(a.repos.map((r) => r.url), ['acme/a', 'acme/b', 'acme/c']);
     assert.equal(checks.length, 3);
-    assert.deepEqual([a.compliance, a.storage], [['gdpr', 'hipaa'], 'aws']);
-    assert.deepEqual(a.settings, { codeOnlyInActiveSprint: false, maxTokensPerTicket: 2_000_000, maxTurnsPerStep: 40, maxFixRounds: 4, branchPrefix: 'claude/', uiPort: 5000 });
+    assert.deepEqual(a.settings, {}, 'the defaults apply; people change them in the Factory UI');
+    assert.doesNotMatch(asked.join('\n'), /compliance|storage|budget|rounds|branch|port/i);
+    const proj = parse(projectYaml(a, [], defaultsOf(factory()))) as Record<string, unknown>;
+    assert.deepEqual([proj.compliance, proj.storage, proj.settings], [[], { s3: { provider: 'hetzner' } }, undefined]);
     assert.deepEqual(validate(a), []);
   } finally {
     console.log = log;

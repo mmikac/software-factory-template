@@ -73,7 +73,7 @@ function repoInfos(factory: string, project: Project, names = project.repos.map(
 export function ticketBackground(factory: string, t: TicketDetail): string {
   const project = readProject(factory);
   const file = graphFor(factory, t.id);
-  return prompt.background(t, repoInfos(factory, project), project.compliance, file ? contextPack(readGraph(file), prompt.ticketText(t)) : '');
+  return prompt.background(t, repoInfos(factory, project), project.compliance, project.storage, file ? contextPack(readGraph(file), prompt.ticketText(t)) : '');
 }
 
 interface Diff {
@@ -259,9 +259,9 @@ export class Workflow {
     }
     await this.d.tracker.setStatus(t.id, 'in_progress');
     this.event(t, 'code');
-    const trees = createWorktrees(this.factory, t.id, plan.repos, this.d.exec, this.d.shell);
+    const trees = createWorktrees(this.factory, t.id, plan.repos, this.d.exec, this.d.shell, t);
     for (const w of trees.setupWarnings) this.d.log(w);
-    const work: prompt.Work = { ticket: t.id, title: t.title, acs: prompt.criteria(t.description), plan, repos: repoInfos(this.factory, this.project, plan.repos, trees.dir), compliance: this.project.compliance };
+    const work: prompt.Work = { ticket: t.id, title: t.title, acs: prompt.criteria(t.description), plan, repos: repoInfos(this.factory, this.project, plan.repos, trees.dir), compliance: this.project.compliance, storage: this.project.storage };
 
     if (!getCheckpoint(this.factory, t.id, 'coded')) {
       if (!graphFor(this.factory, t.id)) this.refreshGraph();
@@ -318,7 +318,7 @@ export class Workflow {
   /** Everything that must hold before a PR, cheapest first. The first problem goes to the coder. */
   private async verify(t: TicketDetail, w: prompt.Work): Promise<prompt.Problem | Outcome | undefined> {
     const repos = w.repos as Diff['repo'][];
-    const branch = branchFor(this.factory, t.id);
+    const branch = branchFor(this.factory, t.id, t);
     this.event(t, 'checks');
     for (const r of repos) {
       const on = this.git(r.dir, 'rev-parse', '--abbrev-ref', 'HEAD');
@@ -443,7 +443,7 @@ export class Workflow {
 
   private async ship(t: TicketDetail, w: prompt.Work): Promise<prompt.Problem | undefined> {
     this.event(t, 'pr');
-    const branch = branchFor(this.factory, t.id);
+    const branch = branchFor(this.factory, t.id, t);
     const slug = (name: string): string => {
       const r = this.project.repos.find((x) => x.name === name);
       return `${r?.owner}/${r?.repo}`;

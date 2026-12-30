@@ -9,9 +9,11 @@
 //   POST /api/chat/<ID>/message     { text }     ask the advisor (docs/adr/0011)
 //   POST /api/chat/<ID>/summary     {}           the advisor drafts the summary; nothing is posted
 //   POST /api/chat/<ID>/resolve     { summary }  post the summary you confirmed on the ticket
+//   GET  /api/settings              the factory's settings (docs/adr/0016)
+//   POST /api/settings              { revision, values }  save the changed ones in project.yaml
 //
-// The chat is the only thing that writes. Approving plans and merging stay in the
-// tracker and GitHub. Defences: binds 127.0.0.1 and refuses other Host headers (no DNS
+// The chat and the settings are the only things that write. Approving plans and merging
+// stay in the tracker and GitHub. Defences: binds 127.0.0.1 and refuses other Host headers (no DNS
 // rebinding); a POST needs this server's Origin, a JSON body under 32 KB and the
 // request token from the page in x-factory-token (no cross-site requests); strict CSP.
 
@@ -23,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
 import { hasProject } from '../../../scripts/factory/project.ts';
+import { readSettings, saveSettings, SettingsError } from '../../../scripts/factory/settings.ts';
 import { ChatError, ChatService } from './chat.ts';
 import { collect } from './data.ts';
 
@@ -83,7 +86,8 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
 
     try {
       if (req.method === 'POST') {
-        if (!chatRoute?.[2]) return send(405, 'text/plain', 'method not allowed\n');
+        const settings = url.pathname === '/api/settings';
+        if (!chatRoute?.[2] && !settings) return send(405, 'text/plain', 'method not allowed\n');
         if (!origins.has(String(req.headers.origin ?? ''))) return send(403, 'text/plain', 'cross-origin request refused\n');
         if (!sameToken(String(req.headers['x-factory-token'] ?? ''), token)) return send(403, 'text/plain', 'missing or wrong request token: reload the page\n');
         if (!/^application\/json\b/.test(String(req.headers['content-type'] ?? ''))) return send(415, 'text/plain', 'JSON only\n');
@@ -100,6 +104,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
           if (e instanceof ChatError) throw e;
           return json(400, { error: 'not JSON' });
         }
+        if (!chatRoute) return json(200, saveSettings(hub, body));
         const id = chatRoute[1].toUpperCase();
         if (chatRoute[2] === 'message') return json(200, await chat.send(id, body.text));
         if (chatRoute[2] === 'summary') return json(200, { draft: await chat.draftSummary(id) });
@@ -115,11 +120,12 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
         return send(200, 'text/javascript; charset=utf-8', readFileSync(clientFile, 'utf8'));
       }
       if (url.pathname === '/api/state') return json(200, collect(hub));
+      if (url.pathname === '/api/settings') return json(200, readSettings(hub));
       if (url.pathname === '/api/chats') return json(200, chat.list());
       if (chatRoute && !chatRoute[2]) return json(200, chat.get(chatRoute[1]));
       return send(404, 'text/plain', 'not found\n');
     } catch (e) {
-      if (e instanceof ChatError) return json(e.status, { error: e.message });
+      if (e instanceof ChatError || e instanceof SettingsError) return json(e.status, { error: e.message });
       process.stderr.write(`factory-ui: ${(e as Error).stack ?? e}\n`);
       return json(500, { error: 'error (see the server log)' });
     }

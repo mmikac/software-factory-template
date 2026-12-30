@@ -32,8 +32,13 @@ export interface Project {
   /** Ticket key prefixes on this board (Linear team keys, Jira project keys). */
   keys: string[];
   repos: RepoLink[];
+  /** Standards beyond OWASP secure coding, which always applies. */
   compliance: string[];
+  /** The S3-compatible provider, or none. */
+  storage: string;
 }
+
+export const DEFAULT_STORAGE = 'hetzner';
 
 export const NOT_SET_UP = 'this factory has no project yet. Run: make init';
 
@@ -45,7 +50,7 @@ export function hasProject(factory: string): boolean {
 export function readProject(factory: string): Project {
   const file = projectFile(factory);
   if (!existsSync(file)) throw new Error(NOT_SET_UP);
-  const data = (parse(readFileSync(file, 'utf8')) ?? {}) as Partial<Project>;
+  const data = (parse(readFileSync(file, 'utf8')) ?? {}) as Partial<Omit<Project, 'storage'>> & { storage?: { s3?: { provider?: string } } };
   if (data.tracker !== 'linear' && data.tracker !== 'jira') throw new Error(`${file}: tracker must be linear or jira`);
   if (!Array.isArray(data.repos)) throw new Error(`${file}: repos must be a list`);
   return {
@@ -55,6 +60,7 @@ export function readProject(factory: string): Project {
     keys: (data.keys ?? []).map((k) => String(k).toUpperCase()),
     repos: data.repos,
     compliance: data.compliance ?? [],
+    storage: String(data.storage?.s3?.provider ?? DEFAULT_STORAGE),
   };
 }
 

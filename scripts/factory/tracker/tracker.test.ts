@@ -125,7 +125,7 @@ test('no answer: the error says why, and what cannot get better is not retried',
 });
 
 // ---- Jira ------------------------------------------------------------------------------
-const jiraIssue = (n: number, status = 'Todo') => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: status }, labels: ['claude'], created: `2026-01-0${n}T00:00:00.000+0100`, updated: '2026-01-09T00:00:00.000+0100' } });
+const jiraIssue = (n: number, status = 'Todo') => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: status }, issuetype: { name: 'Bug', subtask: false }, labels: ['claude'], created: `2026-01-0${n}T00:00:00.000+0100`, updated: '2026-01-09T00:00:00.000+0100' } });
 
 test('Jira: lists with sprint scope and follows nextPageToken', async () => {
   const f = api((s) => {
@@ -137,7 +137,17 @@ test('Jira: lists with sprint scope and follows nextPageToken', async () => {
   const list = await new JiraAdapter('me@x.io', 'tok', jiraCfg, f).listTickets();
   assert.deepEqual(list.map((t) => [t.id, t.scope]), [['SHOP-3', 'other'], ['SHOP-2', 'backlog'], ['SHOP-1', 'active']], 'in the order Jira ranks them');
   assert.equal(list[2].url, 'https://acme.atlassian.net/browse/SHOP-1');
+  assert.equal(list[2].type, 'Bug');
   assert.ok(f.sent.every((s) => s.url === 'https://acme.atlassian.net/rest/api/3/search/jql' && s.headers.authorization === `Basic ${Buffer.from('me@x.io:tok').toString('base64')}`));
+});
+
+test('Jira: a sub-task has the type of its parent, which says more than Sub-task', async () => {
+  const sub = jiraIssue(4);
+  const fields = { ...sub.fields, issuetype: { name: 'Sub-task', subtask: true }, parent: { key: 'SHOP-1', fields: { summary: 'P', status: { name: 'Todo' }, issuetype: { name: 'Story', subtask: false } } } };
+  const f = api((s) => ({ body: /sprint/.test(String(s.body.jql)) ? { issues: [] } : { issues: [{ ...sub, fields }, { ...sub, fields: { ...fields, parent: undefined } }] } }));
+  const list = await new JiraAdapter('e', 't', jiraCfg, f).listTickets();
+  assert.deepEqual(list.map((t) => t.type), ['Story', 'Sub-task']);
+  assert.ok((f.sent[0].body.fields as string[]).includes('issuetype'));
 });
 
 test('Jira: a board without sprints counts as active; other search errors are not hidden', async () => {

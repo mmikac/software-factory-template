@@ -19,6 +19,7 @@ One file per decision that shapes the factory: what was decided, why, what else 
 | [0013](0013-code-runs-the-workflow.md) | Code runs the workflow and talks to the tracker's API; models only judge | Accepted |
 | [0014](0014-sqlite-state-store.md) | The factory's state lives in one SQLite file | Accepted |
 | [0015](0015-fresh-graph-and-context-packs.md) | A fresh graph with links between repos, and one context pack per run | Accepted |
+| [0016](0016-settings-in-the-factory-ui.md) | Ask only for connections in `make init`; change settings in the Factory UI | Accepted |
 
 ## Template
 

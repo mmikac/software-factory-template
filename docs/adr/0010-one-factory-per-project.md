@@ -11,7 +11,7 @@
 ## Decision
 A factory serves exactly one project. The template is cloned (or made with GitHub's "Use this template") once per project; `make init` asks everything once and writes the project's files at the factory's root:
 
-- `project.yaml`: tracker and board, every linked repo, compliance, storage, and `settings:` (scope, budgets, branch prefix, UI port) layered over the template's defaults in `factory.config.yaml`;
+- `project.yaml`: tracker and board, every linked repo, compliance, storage, and `settings:` (scope, budgets, branch prefixes, UI port) layered over the template's defaults in `factory.config.yaml`;
 - `.mcp.json`: the tracker's MCP server (and the graph's);
 - `profiles/<repo>.yaml`: each repo's approved profile (`make scan`);
 - `workspace/` (gitignored): the read-only clones, ticket worktrees and the graph.

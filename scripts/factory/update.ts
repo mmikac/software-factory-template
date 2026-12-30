@@ -6,7 +6,7 @@
 //
 // 1. Needs a clean working tree. Adds the `template` remote the first time (TEMPLATE=).
 // 2. Fetches template/<branch>; stops if this factory already has it.
-// 3. Merges it on a new local branch <branch_prefix>template-update-<stamp>, never on
+// 3. Merges it on a new local branch chore/template-update-<stamp>, never on
 //    main. A factory made with GitHub's "Use this template" shares no history with
 //    the template: the first update merges with --allow-unrelated-histories and lets
 //    the template win where the same file differs (-X theirs), so the review is the PR.
@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getPath, loadConfig } from './config.ts';
+import { branchPrefix } from './workspace.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
 
@@ -85,9 +85,8 @@ export function factoryUpdate(factory: string, opts: UpdateOptions = {}): Update
 
   const before = must('rev-parse', 'HEAD');
   const unrelated = git('merge-base', 'HEAD', theirs).status !== 0;
-  const prefix = String(getPath(loadConfig(factory), 'git.branch_prefix') ?? 'claude/');
   const stamp = (opts.now ?? new Date()).toISOString().replace(/[-:]/g, '').replace(/\..*/, '').toLowerCase();
-  const branch = `${prefix}template-update-${stamp}`;
+  const branch = `${branchPrefix(factory, 'chore')}template-update-${stamp}`;
   must('switch', '--quiet', '-c', branch);
 
   const msg = `chore(factory): merge template ${ref} (${must('rev-parse', '--short', theirs)})`;

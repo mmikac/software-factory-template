@@ -12,7 +12,7 @@ validate_id "$id"
 id_slug="$(slug "$id")"
 root="$(wt_root)"
 path="$root/$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]')"
-prefix="${WT_BRANCH_PREFIX:-$(cd "$(main_root)" && node scripts/factory/config.ts get git.branch_prefix 2>/dev/null || echo claude/)}"
+prefix="${WT_BRANCH_PREFIX:-$(cd "$(main_root)" && node scripts/factory/config.ts get git.branches.feature 2>/dev/null || echo feature/)}"
 branch="${prefix}${id_slug}"
 
 if [[ -e "$path" ]]; then

@@ -22,7 +22,7 @@ What's in it:
 
 ```bash
 nvm use && corepack enable
-make init                 # asks everything once: Linear or Jira, the board, your API key, every repo, compliance, budgets
+make init                 # asks everything once: Linear or Jira, the board, your API key, every repo
 make scan                 # the scout proposes each repo's profile; review and merge that PR
 make graph                # the code graph across the repos
 make doctor               # is everything in place?

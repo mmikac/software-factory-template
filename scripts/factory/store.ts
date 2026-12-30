@@ -37,6 +37,8 @@ export const MIGRATIONS: readonly string[] = [
    CREATE TABLE checkpoints (ticket TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ticket, name)) STRICT;
    CREATE TABLE locks (ticket TEXT PRIMARY KEY, pid INTEGER NOT NULL, at TEXT NOT NULL) STRICT;
    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
+  // A ticket keeps its first branch, whatever happens to its type or the settings.
+  'CREATE TABLE branches (ticket TEXT PRIMARY KEY, branch TEXT NOT NULL) STRICT;',
 ];
 
 const open = new Map<string, DatabaseSync>();

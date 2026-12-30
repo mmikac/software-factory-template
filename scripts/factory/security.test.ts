@@ -89,7 +89,7 @@ before(() => {
   hub = mkdtempSync(path.join(tmpdir(), 'sec-hub-'));
   prevWs = process.env.FACTORY_WORKSPACE;
   process.env.FACTORY_WORKSPACE = path.join(hub, '..', `${path.basename(hub)}-ws`);
-  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\nsecurity:\n  licenses:\n    allow: [MIT]\n    deny: [GPL]\n');
+  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branches: { chore: chore/ }\nsecurity:\n  licenses:\n    allow: [MIT]\n    deny: [GPL]\n');
   mkdirSync(path.join(hub, 'profiles'), { recursive: true });
   const bare = path.join(hub, '..', `${path.basename(hub)}-origin`, 'api.git');
   mkdirSync(bare, { recursive: true });

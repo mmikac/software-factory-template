@@ -41,7 +41,7 @@ project.yaml              this factory's project (make init): tracker, board, ke
 profiles/<repo>.yaml      each repo's approved profile (make scan)
 scripts/factory/          workflow (make pick), prompts, claude (agent runs), tracker/ (Linear, Jira), github, graph, contracts, context, store (SQLite), sync, init, doctor
 scripts/worktree/         make wt / make wt-clean
-tools/factory-ui/         Factory UI (make ui): local page; the questions chat is its only write
+tools/factory-ui/         Factory UI (make ui): local page; the questions chat and the settings are its only writes
 docs/factory/SPEC.md      the factory design; SECURITY.md the threat model; TODO.md what is not built yet
 docs/adr/                 architecture decision records (why the factory is built the way it is)
 .github/workflows/        the factory's CI (make check on every PR)

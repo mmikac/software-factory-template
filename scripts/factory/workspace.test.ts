@@ -41,7 +41,7 @@ before(() => {
   hub = mkdtempSync(path.join(tmpdir(), 'ws-hub-'));
   prevWs = process.env.FACTORY_WORKSPACE;
   process.env.FACTORY_WORKSPACE = path.join(hub, '..', `${path.basename(hub)}-ws`);
-  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branch_prefix: claude/\n');
+  writeFileSync(path.join(hub, 'factory.config.yaml'), 'git:\n  branches: { feature: feature/, bugfix: bugfix/, hotfix: hotfix/, chore: chore/ }\n  ticket_types: { bug: bugfix, hotfix: hotfix, maintenance: chore }\n');
   mkdirSync(path.join(hub, 'profiles'), { recursive: true });
   const api = origin('api');
   const web = origin('web');
@@ -58,8 +58,26 @@ after(() => {
   else process.env.FACTORY_WORKSPACE = prevWs;
 });
 
-test('branchFor uses the configured prefix and a slug of the ticket', () => {
-  assert.equal(branchFor(hub, 'SHOP-12'), 'claude/shop-12');
+test('the ticket type or a label decides the branch prefix; anything else is a feature', () => {
+  const branch = (type: string | undefined, ...labels: string[]) => branchFor(hub, 'SHOP-12', { type, labels });
+  assert.equal(branch('Story'), 'feature/shop-12');
+  assert.equal(branch('Task', 'claude'), 'feature/shop-12');
+  assert.equal(branch('Bug'), 'bugfix/shop-12');
+  assert.equal(branch(undefined, 'claude', 'BUG'), 'bugfix/shop-12', 'Linear has labels, not types');
+  assert.equal(branch('Story', 'Maintenance'), 'chore/shop-12', 'a label is more specific than the type');
+  assert.equal(branch('Bug', 'maintenance', 'hotfix'), 'hotfix/shop-12', 'the most urgent label wins');
+  assert.equal(branch('constructor', '__proto__'), 'feature/shop-12');
+  assert.equal(branchFor(hub, 'SHOP-12'), 'feature/shop-12');
+});
+
+test('a ticket in work keeps its branch when its type or the settings change', () => {
+  const ok = () => ({ status: 0, out: '' });
+  assert.equal(createWorktrees(hub, 'SHOP-30', ['api'], undefined, ok, { type: 'Bug', labels: [] }).branch, 'bugfix/shop-30');
+  assert.equal(branchFor(hub, 'SHOP-30', { type: 'Story', labels: [] }), 'bugfix/shop-30');
+  removeWorktrees(hub, 'SHOP-30');
+  const again = createWorktrees(hub, 'SHOP-30', ['api'], undefined, ok, { type: 'Story', labels: [] });
+  assert.equal(sh(path.join(again.dir, 'api'), 'branch', '--show-current'), 'bugfix/shop-30');
+  removeWorktrees(hub, 'SHOP-30');
 });
 
 test('createWorktrees makes one worktree per repo on the ticket branch, and runs setup only for approved profiles', () => {
@@ -71,11 +89,11 @@ test('createWorktrees makes one worktree per repo on the ticket branch, and runs
     return { status: 0, out: '' };
   });
   assert.deepEqual(res.created, ['api', 'web']);
-  assert.equal(res.branch, 'claude/shop-7');
+  assert.equal(res.branch, 'feature/shop-7');
   for (const repo of ['api', 'web']) {
     const dir = path.join(res.dir, repo);
     assert.ok(existsSync(path.join(dir, 'README.md')), repo);
-    assert.equal(sh(dir, 'branch', '--show-current'), 'claude/shop-7');
+    assert.equal(sh(dir, 'branch', '--show-current'), 'feature/shop-7');
   }
   assert.deepEqual(ran, ['api: pnpm install']);
   assert.match(res.setupWarnings.join(), /web: profile not approved/);
@@ -125,7 +143,7 @@ test('removeWorktrees refuses uncommitted work unless forced, and keeps branches
   assert.deepEqual(removeWorktrees(hub, 'SHOP-7', true), ['api', 'web']);
   assert.equal(listWorktrees(hub).filter((w) => w.ticket === 'SHOP-7').length, 0);
   const clone = path.join(process.env.FACTORY_WORKSPACE ?? '', 'api');
-  assert.match(sh(clone, 'branch', '--list', 'claude/shop-7'), /claude\/shop-7/);
+  assert.match(sh(clone, 'branch', '--list', 'feature/shop-7'), /feature\/shop-7/);
 });
 
 test('validateProfile', () => {

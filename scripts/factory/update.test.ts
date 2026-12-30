@@ -38,7 +38,7 @@ function setup(): { template: string; factory: string } {
   mkdirSync(template);
   git(template, 'init', '-q', '-b', 'main');
   write(template, 'CLAUDE.md', 'rules v1\n');
-  write(template, 'factory.config.yaml', 'git:\n  branch_prefix: claude/\n');
+  write(template, 'factory.config.yaml', 'git:\n  branches: { chore: chore/ }\n');
   write(template, 'pnpm-lock.yaml', 'lock v1\n');
   git(template, 'add', '.');
   git(template, 'commit', '-q', '-m', 'template v1');
@@ -61,7 +61,7 @@ test('merges new template commits on a new branch, keeps the factory files, and 
   const calls: string[] = [];
   const r = factoryUpdate(factory, { exec: exec(calls), now: new Date('2026-12-22T10:00:00Z') });
   assert.equal(r.status, 'merged', r.message);
-  assert.equal(r.branch, 'claude/template-update-20261222t100000');
+  assert.equal(r.branch, 'chore/template-update-20261222t100000');
   assert.equal(git(factory, 'branch', '--show-current'), r.branch);
   assert.equal(readFileSync(path.join(factory, 'CLAUDE.md'), 'utf8'), 'rules v2\n');
   assert.equal(readFileSync(path.join(factory, 'project.yaml'), 'utf8'), 'name: shop\ntracker: linear\nrepos: []\n');
@@ -90,7 +90,7 @@ test('a factory made from "Use this template" (no shared history) is merged, the
   const factory = mkdtempSync(path.join(tmpdir(), 'update-copy-'));
   git(factory, 'init', '-q', '-b', 'main');
   write(factory, 'CLAUDE.md', 'rules v1\n');
-  write(factory, 'factory.config.yaml', 'git:\n  branch_prefix: claude/\n');
+  write(factory, 'factory.config.yaml', 'git:\n  branches: { chore: chore/ }\n');
   write(factory, 'project.yaml', 'name: shop\n');
   git(factory, 'add', '.');
   git(factory, 'commit', '-q', '-m', 'initial commit from template');

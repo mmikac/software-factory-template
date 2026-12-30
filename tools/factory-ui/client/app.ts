@@ -63,6 +63,24 @@ interface Thread {
   resolvedAt?: string;
 }
 
+type SettingValue = boolean | number | string | string[];
+interface Setting {
+  id: string;
+  group: string;
+  label: string;
+  help: string;
+  kind: 'boolean' | 'number' | 'text' | 'choice' | 'choices';
+  options?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  value: SettingValue;
+  default: SettingValue;
+}
+interface Settings {
+  revision: string;
+  settings: Setting[];
+}
+
 type Child = Node | string | number | null | undefined | false;
 
 function h(tag: string, attrs: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElement {
@@ -93,11 +111,15 @@ const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"
 let state: State | null = null;
 let chats: Thread[] = [];
 let selectedStage: StageId | null = null;
-/** What the drawer shows: a ticket's details or its chat. */
-let drawerView: { kind: 'ticket' | 'chat'; id: string } | null = null;
+/** What the drawer shows: a ticket's details, its chat, or the settings. */
+let drawerView: { kind: 'ticket' | 'chat'; id: string } | { kind: 'settings' } | null = null;
 let busy = false;
 let chatError = '';
 let draft: string | null = null;
+let settings: Settings | null = null;
+/** Changed in the form and not saved yet, by setting id. */
+let edits = new Map<string, SettingValue>();
+let settingsNote: { error: boolean; text: string } | null = null;
 const main = document.getElementById('main')!;
 const drawer = document.getElementById('drawer')!;
 
@@ -234,6 +256,7 @@ function usageLine(s: State): string {
 // ---- Drawer: ticket details or chat ------------------------------------------------------
 
 function openDrawer(kind: 'ticket' | 'chat', id: string): void {
+  if (!mayLeave()) return;
   drawerView = { kind, id };
   chatError = '';
   draft = null;
@@ -241,8 +264,132 @@ function openDrawer(kind: 'ticket' | 'chat', id: string): void {
 }
 
 function closeDrawer(): void {
+  if (!mayLeave()) return;
   drawerView = null;
   renderDrawer();
+}
+
+// ---- Drawer: settings ----------------------------------------------------------------------
+
+/** False when there are unsaved settings and the human wants to keep them. */
+function mayLeave(): boolean {
+  if (edits.size && !confirm('Discard the settings you have not saved?')) return false;
+  edits = new Map();
+  return true;
+}
+
+async function openSettings(): Promise<void> {
+  if (busy || !mayLeave()) return;
+  drawerView = { kind: 'settings' };
+  settings = null;
+  settingsNote = null;
+  try {
+    settings = await api<Settings>('/api/settings');
+  } catch (e) {
+    settingsNote = { error: true, text: (e as Error).message };
+  }
+  renderDrawer();
+}
+
+const sameValue = (a: SettingValue, b: SettingValue): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+function edit(s: Setting, v: SettingValue): void {
+  if (sameValue(v, s.value)) edits.delete(s.id);
+  else edits.set(s.id, v);
+  settingsNote = null;
+  drawer.querySelector('.save')?.replaceWith(saveBar());
+}
+
+const show = (s: Setting, v: SettingValue): string => {
+  const name = (x: SettingValue): string => s.options?.find((o) => o.value === x)?.label ?? String(x);
+  if (Array.isArray(v)) return v.map(name).join(', ') || 'none';
+  return typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'number' && s.id !== 'uiPort' ? v.toLocaleString('en') : name(v);
+};
+
+function control(s: Setting, value: SettingValue): HTMLElement {
+  const common = { id: `set-${s.id}`, 'aria-describedby': `help-${s.id}` };
+  const tick = (attrs: Record<string, string>, checked: boolean, changed: (on: boolean) => void): HTMLElement => {
+    const box = h('input', { type: 'checkbox', ...attrs }) as HTMLInputElement;
+    box.checked = checked;
+    box.addEventListener('change', () => changed(box.checked));
+    return box;
+  };
+  if (s.kind === 'boolean') return tick(common, value === true, (on) => edit(s, on));
+  if (s.kind === 'choices') {
+    const chosen = new Set(value as string[]);
+    const order = (s.options ?? []).map((o) => o.value);
+    const boxes = (s.options ?? []).map((o) =>
+      h('label', { class: 'option' }, tick({}, chosen.has(o.value), (on) => {
+        if (on) chosen.add(o.value);
+        else chosen.delete(o.value);
+        edit(s, order.filter((x) => chosen.has(x)));
+      }), o.label),
+    );
+    return h('div', { class: 'control wide', role: 'group', 'aria-label': s.label, 'aria-describedby': `help-${s.id}` }, ...boxes);
+  }
+  if (s.kind === 'choice') {
+    const select = h('select', common, ...(s.options ?? []).map((o) => h('option', { value: o.value }, o.label))) as HTMLSelectElement;
+    select.value = String(value);
+    select.addEventListener('change', () => edit(s, select.value));
+    return select;
+  }
+  const number = s.kind === 'number';
+  const input = h('input', { ...common, type: number ? 'number' : 'text', ...(number ? { min: String(s.min), max: String(s.max), step: '1' } : { maxlength: '40', autocapitalize: 'off', spellcheck: 'false' }) }) as HTMLInputElement;
+  input.value = String(value);
+  // An empty or partial number is sent as null, which the server refuses with the allowed range.
+  input.addEventListener('input', () => edit(s, number ? input.valueAsNumber : input.value.trim()));
+  return input;
+}
+
+function settingRow(s: Setting): HTMLElement {
+  const value = edits.get(s.id) ?? s.value;
+  const c = control(s, value);
+  const reset = sameValue(value, s.default)
+    ? null
+    : h('button', { class: 'linkish reset', type: 'button', onclick: () => (edit(s, s.default), renderDrawer()) }, `Use default (${show(s, s.default)})`);
+  if (reset && s.kind === 'choices') c.append(reset);
+  return h(
+    'div',
+    { class: 'setting' },
+    s.kind === 'choices' ? h('span', { class: 'name' }, s.label) : h('label', { for: `set-${s.id}` }, s.label),
+    h('span', { class: 'help', id: `help-${s.id}` }, s.help),
+    s.kind === 'choices' ? c : h('div', { class: 'control' }, c, reset),
+  );
+}
+
+function saveBar(): HTMLElement {
+  return h(
+    'div',
+    { class: 'save actions' },
+    h('button', { class: 'primary', type: 'button', disabled: busy || !edits.size, onclick: () => void saveSettings() }, edits.size ? `Save ${edits.size} change${edits.size === 1 ? '' : 's'}` : 'Save'),
+    settingsNote ? h('span', { class: settingsNote.error ? 'error' : 'ok', role: settingsNote.error ? 'alert' : 'status' }, settingsNote.text) : null,
+  );
+}
+
+function settingsDrawer(): Child[] {
+  const all = settings?.settings ?? [];
+  return [
+    h('h3', {}, 'Settings'),
+    h('p', { class: 'muted' }, 'Saved in this factory\'s project.yaml, for you and, once you commit it, your team. They apply from the next make pick.'),
+    ...[...new Set(all.map((s) => s.group))].flatMap((g) => [h('h2', {}, g), h('div', { class: 'panel' }, ...all.filter((s) => s.group === g).map(settingRow))]),
+    settings ? saveBar() : h('p', { class: settingsNote ? 'error' : 'muted' }, settingsNote?.text ?? 'Loading…'),
+  ];
+}
+
+async function saveSettings(): Promise<void> {
+  if (busy || !settings || !edits.size) return;
+  busy = true;
+  renderDrawer();
+  try {
+    settings = await api<Settings>('/api/settings', { revision: settings.revision, values: Object.fromEntries(edits) });
+    edits = new Map();
+    settingsNote = { error: false, text: 'Saved. Commit project.yaml to share it with your team.' };
+  } catch (e) {
+    settingsNote = { error: true, text: (e as Error).message };
+  } finally {
+    busy = false;
+    renderDrawer();
+  }
 }
 
 const FLOW = ['triage', 'questions', 'needs-input', 'plan', 'plan-review', 'code', 'checks', 'review', 'compliance', 'pr', 'ci', 'in-review', 'merged'];
@@ -362,6 +509,14 @@ function renderDrawer(): void {
   const v = drawerView;
   const chat = v?.kind === 'chat' ? chats.find((c) => c.ticket === v.id) : undefined;
   const ticket = v?.kind === 'ticket' ? state?.tickets.find((t) => t.id === v.id) : undefined;
+  if (v?.kind === 'settings') {
+    const at = drawer.hidden ? 0 : drawer.scrollTop;
+    drawer.replaceChildren(h('button', { class: 'close', 'aria-label': 'Close', onclick: closeDrawer }, '×'), ...settingsDrawer().filter((c): c is Node => c instanceof Node));
+    drawer.setAttribute('aria-label', 'Settings');
+    drawer.hidden = false;
+    drawer.scrollTop = at;
+    return;
+  }
   if (!chat && !ticket) {
     drawer.hidden = true;
     return;
@@ -386,7 +541,8 @@ function render(): void {
     return;
   }
   main.replaceChildren(page(s));
-  if (drawerView) renderDrawer();
+  // The settings form is the human's: a refresh leaves it alone.
+  if (drawerView && drawerView.kind !== 'settings') renderDrawer();
 }
 
 async function load(): Promise<void> {
@@ -402,5 +558,6 @@ async function load(): Promise<void> {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drawerView && !busy) closeDrawer();
 });
+document.getElementById('settings')!.addEventListener('click', () => void openSettings());
 void load();
 setInterval(() => void load(), 10_000);

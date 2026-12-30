@@ -73,14 +73,14 @@ function repoText(r: RepoInfo): string {
   ].join('\n');
 }
 
-const skillsText = (repos: RepoInfo[], compliance: string[]): string =>
-  `Skills for this project: ${[...new Set(['owasp-secure-coding', ...compliance, ...repos.flatMap((r) => r.skills)])].join(', ')}. Load one only when this change touches its area.`;
+const skillsText = (repos: RepoInfo[], compliance: string[], storage: string): string =>
+  `Skills for this project: ${[...new Set(['owasp-secure-coding', ...compliance, ...repos.flatMap((r) => r.skills)])].join(', ')}. Load one only when this change touches its area.${storage === 'none' ? '' : ` The project's file storage is S3-compatible, provider: ${storage}.`}`;
 
 const code = (pack: string): string => `## The code that matters\n${pack || 'No code graph match: use the graph tools or Grep.'}`;
 
 /** Ticket, repos and code: the background of the advisor's planning and of its chat. */
-export function background(t: TicketDetail, repos: RepoInfo[], compliance: string[], pack: string): string {
-  return [`## Ticket\n${untrusted('ticket', ticketText(t))}`, `## Repos\n${repos.map(repoText).join('\n')}`, `Compliance standards: ${['OWASP', ...compliance].join(', ')}. ${skillsText(repos, compliance)}`, code(pack)].join('\n\n');
+export function background(t: TicketDetail, repos: RepoInfo[], compliance: string[], storage: string, pack: string): string {
+  return [`## Ticket\n${untrusted('ticket', ticketText(t))}`, `## Repos\n${repos.map(repoText).join('\n')}`, `Compliance standards: ${['OWASP', ...compliance].join(', ')}. ${skillsText(repos, compliance, storage)}`, code(pack)].join('\n\n');
 }
 
 // ---- Advisor ---------------------------------------------------------------------------
@@ -197,6 +197,7 @@ export interface Work {
   plan: ApprovedPlan;
   repos: RepoInfo[];
   compliance: string[];
+  storage: string;
 }
 
 const approved = (w: Work): string =>
@@ -206,7 +207,7 @@ export function coderPrompt(w: Work, pack: string, setup: string[]): string {
   return [
     approved(w),
     w.plan.destructive ? 'A human approved the destructive migration in this plan.' : 'No destructive migration is approved. If the work needs one, stop and say so.',
-    skillsText(w.repos, w.compliance),
+    skillsText(w.repos, w.compliance, w.storage),
     code(pack),
     ...(setup.length ? [`## Setup problems\n${setup.join('\n')}`] : []),
     '## Your task\nImplement the plan, tests first, and commit. The factory then runs the checks, the review, the push and the PRs; do none of those.',
