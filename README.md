@@ -21,7 +21,7 @@ What's in it:
 - **Factory UI:** `make ui`, one local page: what needs you, the questions chat, the Factory floor with the live state of the board and PRs, and tokens per step.
 
 ```bash
-nvm use && corepack enable && make install
+nvm use && corepack enable
 make init                 # asks everything once: Linear or Jira, the board, your API key, every repo, compliance, budgets
 make scan                 # the scout proposes each repo's profile; review and merge that PR
 make graph                # the code graph across the repos

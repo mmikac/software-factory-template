@@ -14,14 +14,13 @@ A factory is a pure Claude Code setup for **one project**: one Linear or Jira bo
 - An API key for your tracker (section 4.1).
 - Or use the devcontainer (section 6), which has all of these.
 
-Make the factory: on GitHub, **Use this template** (or clone it) into a new repo, for example `acme/shop-factory`, then clone that:
+Make the factory: on GitHub, **Use this template** into a new repo, for example `acme/shop-factory`, then clone that. Don't run a project from a clone of the template itself: `project.yaml` and the profiles PR (`make scan`) belong to the factory's own repo, and would end up in the template.
 
 ```bash
 git clone https://github.com/acme/shop-factory.git && cd shop-factory
 nvm use          # Node 24 from .nvmrc (or install it another way)
 corepack enable
-make install
-make init        # connect the project (section 2)
+make init        # installs the factory's packages, then connects the project (section 2)
 make check       # lint, typecheck and the factory's own tests
 ```
 
@@ -195,7 +194,7 @@ Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .
 Unblocking a ticket after the breaker fired: fix or clarify the ticket, run `make budget-reset T=<ID>` (agents can't), remove `claude-blocked`, and move the ticket to Todo (new plan) or Ready for dev (same plan).
 
 ## 8. First-run checklist
-- [ ] `make install && make init && make check` is green
+- [ ] `make init && make check` is green
 - [ ] `make init` linked the board and every repo, and cloned them; `project.yaml` and `.mcp.json` committed
 - [ ] `make scan` profiles reviewed, approved and merged; `make graph` built
 - [ ] `make doctor` shows no FAIL
