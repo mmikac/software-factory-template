@@ -32,6 +32,7 @@ import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
 import { readProject, type RepoLink, type Tracker } from './project.ts';
 import type { BoardConfig, FactoryStatus } from './tracker/adapter.ts';
+import { TrackerError } from './tracker/http.ts';
 import { connect, missingKeys } from './tracker/index.ts';
 
 export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
@@ -117,6 +118,16 @@ export function parseRepo(input: string): { owner: string; repo: string; url: st
   return { owner: m[1], repo: m[2], url: `https://github.com/${m[1]}/${m[2]}.git` };
 }
 
+const JIRA_SITE = /^[a-z0-9-]+\.atlassian\.net$/;
+const BOARD_KEY = /^[A-Z][A-Z0-9]*$/;
+
+/** The Jira Cloud site in what a person typed or pasted (a URL, a site, or just its name); undefined when there is none. */
+export function jiraSite(input: string): string | undefined {
+  const host = input.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const site = /^[a-z0-9-]+$/.test(host) ? `${host}.atlassian.net` : host;
+  return JIRA_SITE.test(site) ? site : undefined;
+}
+
 function validateRepos(repos: RepoAnswer[], taken: string[] = []): string[] {
   const errors: string[] = [];
   const seen = new Set(taken);
@@ -135,10 +146,10 @@ export function validate(a: Answers): string[] {
   const errors: string[] = [];
   if (!PROJECT_NAME.test(a.name)) errors.push(`project name '${a.name}': use lowercase letters, digits and dashes, starting with a letter`);
   if (a.tracker !== 'linear' && a.tracker !== 'jira') errors.push(`tracker '${String(a.tracker)}': linear or jira`);
-  if (a.tracker === 'linear' && !/^[A-Z][A-Z0-9]*$/.test(a.linearTeam ?? '')) errors.push('Linear team key: letters and digits, e.g. SHOP');
+  if (a.tracker === 'linear' && !BOARD_KEY.test(a.linearTeam ?? '')) errors.push('Linear team key: letters and digits, e.g. SHOP');
   if (a.tracker === 'jira') {
-    if (!/^[a-z0-9-]+\.atlassian\.net$/.test(a.jiraSite ?? '')) errors.push('Jira site: like acme.atlassian.net');
-    if (!/^[A-Z][A-Z0-9]*$/.test(a.jiraProject ?? '')) errors.push('Jira project key: letters and digits, e.g. SHOP');
+    if (!JIRA_SITE.test(a.jiraSite ?? '')) errors.push('Jira site: like acme.atlassian.net');
+    if (!BOARD_KEY.test(a.jiraProject ?? '')) errors.push('Jira project key: letters and digits, e.g. SHOP');
   }
   if (!a.repos.length) errors.push('link at least one GitHub repo');
   errors.push(...validateRepos(a.repos));
@@ -297,6 +308,25 @@ async function number(ask: Ask, q: string, fallback: number): Promise<number> {
   }
 }
 
+async function askJiraSite(ask: Ask, fallback = ''): Promise<string> {
+  for (;;) {
+    const site = jiraSite(await ask('Jira site (e.g. acme.atlassian.net)', fallback));
+    if (site) return site;
+    console.log('  the factory works with Jira Cloud: enter the address of your Jira up to .atlassian.net, e.g. acme.atlassian.net');
+  }
+}
+
+async function askBoardKey(ask: Ask, q: string, fallback = ''): Promise<string> {
+  for (;;) {
+    const key = (await ask(q, fallback)).trim().toUpperCase();
+    if (BOARD_KEY.test(key)) return key;
+    console.log('  letters and digits only: the part before the dash in a ticket id, e.g. SHOP in SHOP-12');
+  }
+}
+
+const LINEAR_TEAM = 'Linear team key (the prefix of issue ids, e.g. SHOP)';
+const JIRA_PROJECT = 'Jira project key (the prefix of issue ids, e.g. SHOP)';
+
 /** Signs in to the tracker during the interview; the key itself never comes back from it. */
 export type SignIn = (a: Answers) => Promise<void>;
 
@@ -312,7 +342,13 @@ export async function checkBoard(factory: string, a: Answers, keys: TrackerKeys)
   return [`  ok: signed in as ${user}`, ...(missingStatuses.length ? [`  warning: the board has no status ${missingStatuses.join(', ')}: add them, or map them in project.yaml (SETUP.md section 3)`] : [])];
 }
 
-/** Uses the key already in .env or the environment; asks for it when it is missing or refused. */
+const SIGN_IN_TRIES = 5;
+
+/**
+ * Uses the key already in .env or the environment; asks for it when it is missing or refused.
+ * No answer, or no such project, is not the key's fault: the key is kept and the board asked
+ * again (and corrected in `a`).
+ */
 export function signIn(factory: string, ask: Ask, askSecret: (q: string) => Promise<string>, check = checkBoard): SignIn {
   return async (a) => {
     let keys = trackerKeys(factory);
@@ -332,8 +368,17 @@ export function signIn(factory: string, ask: Ask, askSecret: (q: string) => Prom
         return;
       } catch (e) {
         console.log(`  that did not work: ${(e as Error).message}`);
-        if (tries >= 2) throw new Error('could not sign in to the tracker. Check the key and the board, then run make init again', { cause: e });
-        keys = {};
+        if (tries >= SIGN_IN_TRIES - 1) throw new Error('could not sign in to the tracker. Check the key and the board, then run make init again', { cause: e });
+        const status = e instanceof TrackerError ? e.status : undefined;
+        if (status !== 0 && status !== 404) {
+          keys = {};
+        } else if (a.tracker === 'jira') {
+          console.log('  Your token is kept. Check the site and project; press Enter to keep a value and try again.');
+          a.jiraSite = await askJiraSite(ask, a.jiraSite);
+          a.jiraProject = await askBoardKey(ask, JIRA_PROJECT, a.jiraProject);
+        } else {
+          await ask('Your key is kept. Press Enter to try again', '');
+        }
       }
     }
   };
@@ -349,10 +394,10 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
   const tracker = (await choose(ask, 'Tracker', ['linear', 'jira'], 'linear')) as Tracker;
   const a: Answers = { name, tracker, repos: [], compliance: [], storage: 'none', settings: { ...DEFAULT_SETTINGS } };
   if (tracker === 'linear') {
-    a.linearTeam = (await ask('Linear team key (the prefix of issue ids, e.g. SHOP)', '')).toUpperCase();
+    a.linearTeam = await askBoardKey(ask, LINEAR_TEAM);
   } else {
-    a.jiraSite = (await ask('Jira site (e.g. acme.atlassian.net)', '')).toLowerCase();
-    a.jiraProject = (await ask('Jira project key (the prefix of issue ids, e.g. SHOP)', '')).toUpperCase();
+    a.jiraSite = await askJiraSite(ask);
+    a.jiraProject = await askBoardKey(ask, JIRA_PROJECT);
   }
 
   await trackerSignIn?.(a);

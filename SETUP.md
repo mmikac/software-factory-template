@@ -31,7 +31,7 @@ Asks everything the factory needs, checks it, and only then writes anything. Pre
 |---|---|
 | Project name | the folder name, e.g. `shop` |
 | Tracker: `linear` or `jira` | `linear` |
-| Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` + `SHOP` |
+| Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` (a pasted link works too) + `SHOP` |
 | Your tracker API key (typed hidden; signs in and checks the board right away) | see section 4.1 |
 | Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
 | Compliance beyond OWASP: gdpr, soc2-iso27001, pci-dss, hipaa | `gdpr` |
@@ -149,6 +149,8 @@ Good factory tickets are small (one PR per repo), with observable acceptance cri
 The factory's own code reads and updates tickets through the tracker's API (docs/adr/0013); `make init` asks for the key and saves it in `.env`.
 - **Linear:** *Settings → Security & access → Personal API keys*. Give it read and write, limited to the project's team.
 - **Jira Cloud:** an API token from <https://id.atlassian.com/manage-profile/security/api-tokens>, with the email you sign in with. Use **Create API token**, not the one *with scopes*: a scoped token works only through Atlassian's gateway, which also needs `cloud_id` under `board:` in `project.yaml`.
+
+If it says **no answer**, the key was never checked: the message gives the reason (a misspelled site, no connection, or a company proxy or VPN whose certificate Node doesn't trust: `export NODE_USE_SYSTEM_CA=1`). `make init` keeps the key and asks for the site again.
 
 Everything the factory does on the board shows up as you. Agents never get the key and have no tracker tools. To change it, edit `.env` and run `make doctor`.
 

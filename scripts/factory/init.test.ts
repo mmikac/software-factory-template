@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 import { getPath, loadConfig } from './config.ts';
 import { readProject } from './project.ts';
-import { DEFAULT_SETTINGS, addRepo, checkRepo, checkTools, init, interview, parseRepo, saveKeys, signIn, validate, type Answers, type Run } from './init.ts';
+import { DEFAULT_SETTINGS, addRepo, checkRepo, checkTools, init, interview, jiraSite, parseRepo, saveKeys, signIn, validate, type Answers, type Run } from './init.ts';
+import { TrackerError } from './tracker/http.ts';
 
 const answers = (over: Partial<Answers> = {}): Answers => ({
   name: 'shop',
@@ -177,6 +178,62 @@ test('interview takes any number of repos, re-asks on bad input and asks the set
     assert.deepEqual(validate(a), []);
   } finally {
     console.log = log;
+  }
+});
+
+test('jiraSite reads a site as people paste it, and refuses what is not Jira Cloud', () => {
+  for (const s of ['acme.atlassian.net', 'https://acme.atlassian.net', ' https://Acme.atlassian.net/jira/software/projects/SHOP/boards/1 ', 'acme.atlassian.net/', 'acme']) assert.equal(jiraSite(s), 'acme.atlassian.net', s);
+  for (const s of ['', 'https://', 'jira.acme.com', 'acme.atlassian.com', 'a b', 'evil.com/acme.atlassian.net', 'me@acme.atlassian.net']) assert.equal(jiraSite(s), undefined, s);
+});
+
+test('interview checks the Jira site and project key before it signs in', async () => {
+  const replies = ['', 'jira', 'jira.acme.com', 'https://acme.atlassian.net/jira', 'my board', 'shop'];
+  const log = console.log;
+  console.log = () => {};
+  const stop = new Error('stop here');
+  try {
+    await assert.rejects(
+      interview(async (_q, fallback) => replies.shift() || fallback, 'shop', fakeGh().run, async (a) => {
+        assert.deepEqual([a.jiraSite, a.jiraProject], ['acme.atlassian.net', 'SHOP']);
+        throw stop;
+      }),
+      stop,
+    );
+  } finally {
+    console.log = log;
+  }
+});
+
+test('signIn keeps the token and asks for the board when Jira gave no answer or has no such project', async () => {
+  const f = factory();
+  const saved = { email: process.env.JIRA_EMAIL, token: process.env.JIRA_API_TOKEN };
+  delete process.env.JIRA_EMAIL;
+  delete process.env.JIRA_API_TOKEN;
+  const log = console.log;
+  console.log = () => {};
+  const replies = ['me@acme.dev', 'acme', 'nope', '', 'shop'];
+  let secrets = 0;
+  const tried: string[] = [];
+  const a = answers({ tracker: 'jira', linearTeam: undefined, jiraSite: 'acmee.atlassian.net', jiraProject: 'SHOPP' });
+  try {
+    await signIn(
+      f,
+      async (_q, fallback) => replies.shift() || fallback,
+      async () => `token${++secrets}`,
+      async (_f, x, keys) => {
+        tried.push(`${x.jiraSite} ${x.jiraProject} ${keys.JIRA_API_TOKEN}`);
+        if (x.jiraSite !== 'acme.atlassian.net') throw new TrackerError(0, 'no answer');
+        if (x.jiraProject !== 'SHOP') throw new TrackerError(404, 'no project');
+        return [];
+      },
+    )(a);
+    assert.deepEqual(tried, ['acmee.atlassian.net SHOPP token1', 'acme.atlassian.net NOPE token1', 'acme.atlassian.net SHOP token1']);
+    assert.deepEqual([a.jiraSite, a.jiraProject], ['acme.atlassian.net', 'SHOP']);
+  } finally {
+    console.log = log;
+    if (saved.email !== undefined) process.env.JIRA_EMAIL = saved.email;
+    if (saved.token !== undefined) process.env.JIRA_API_TOKEN = saved.token;
+    delete process.env.FACTORY_WORKSPACE;
   }
 });
 

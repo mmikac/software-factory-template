@@ -8,6 +8,7 @@ export interface HttpOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** `status` is the HTTP status, or 0 when there was no answer at all. */
 export class TrackerError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -19,6 +20,24 @@ export class TrackerError extends Error {
 const TIMEOUT_MS = 20_000;
 const ATTEMPTS = 4;
 const MAX_WAIT_MS = 60_000;
+
+/** Node doesn't trust the certificate: usually a company proxy or VPN that re-signs HTTPS. */
+const CERTIFICATE = /^(SELF_SIGNED_CERT|DEPTH_ZERO_SELF_SIGNED|UNABLE_TO_(GET_ISSUER|VERIFY)|CERT_)/;
+
+/** Why there was no answer. fetch only says "fetch failed"; the reason is in its cause. `final`: trying again can't help. */
+function noAnswer(e: Error, host: string): { why: string; final: boolean } {
+  if (e.name === 'TimeoutError') return { why: `${host} timed out after ${TIMEOUT_MS / 1000} s`, final: false };
+  // Several addresses tried: an AggregateError without a message of its own; the first one says it.
+  const outer = (e.cause ?? e) as Error & { code?: string; errors?: (Error & { code?: string })[] };
+  const cause = outer.errors?.[0] ?? outer;
+  const code = cause.code ?? '';
+  if (code === 'ENOTFOUND') return { why: `${host} was not found: check the name, and your connection or VPN`, final: false };
+  if (cause.message === 'unexpected redirect') return { why: `${host} redirects somewhere else: the site is probably misspelled or renamed`, final: true };
+  if (CERTIFICATE.test(code)) {
+    return { why: `the certificate of ${host} is not trusted (${code}). Behind a company proxy or VPN, use the certificates your computer trusts: export NODE_USE_SYSTEM_CA=1, then try again`, final: true };
+  }
+  return { why: `${host}: ${cause.message || code || e.message}`, final: false };
+}
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -50,7 +69,8 @@ export async function callJson<T>(
       });
       text = await res.text();
     } catch (e) {
-      if (!opts.readOnly || last) throw new TrackerError(0, `${what}: no answer (${(e as Error).message})`);
+      const { why, final } = noAnswer(e as Error, new URL(url).host);
+      if (!opts.readOnly || last || final) throw new TrackerError(0, `${what}: no answer (${why})`);
       await sleep(backoff);
       continue;
     }

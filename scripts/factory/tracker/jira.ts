@@ -95,10 +95,9 @@ export class JiraAdapter implements TrackerAdapter {
   }
 
   async check(): Promise<{ user: string; missingStatuses: string[] }> {
-    const [me, types] = await Promise.all([
-      this.call<{ displayName: string }>('GET', '/myself'),
-      this.call<{ statuses: { name: string }[] }[]>('GET', `/project/${encodeURIComponent(this.cfg.board.project)}/statuses`),
-    ]);
+    // One after the other: a wrong token must be reported as that, not as a missing project.
+    const me = await this.call<{ displayName: string }>('GET', '/myself');
+    const types = await this.call<{ statuses: { name: string }[] }[]>('GET', `/project/${encodeURIComponent(this.cfg.board.project)}/statuses`);
     const names = new Set(types.flatMap((t) => t.statuses.map((s) => s.name.toLowerCase())));
     return { user: me.displayName, missingStatuses: STATUSES.map((k) => this.cfg.statuses[k]).filter((n) => !names.has(n.toLowerCase())) };
   }

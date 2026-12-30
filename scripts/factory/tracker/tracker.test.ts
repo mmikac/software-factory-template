@@ -101,6 +101,29 @@ test('retries: a rate limit always, a server error or lost connection only for r
   await assert.rejects(new LinearAdapter('k', linearCfg, api(() => ({ status: 401 }))).check(), /key was refused/);
 });
 
+/** What Node's fetch throws: always "fetch failed", with the reason in `cause`. */
+const fetchFailed = (code: string | undefined, message: string): Error => new TypeError('fetch failed', { cause: Object.assign(new Error(message), code && { code }) });
+
+test('no answer: the error says why, and what cannot get better is not retried', async () => {
+  const check = (e: Error) => {
+    const f = api(() => e);
+    return { f, done: new JiraAdapter('me@acme.dev', 'secret-token', jiraCfg, f).check() };
+  };
+  const cases: [Error, RegExp, number][] = [
+    [fetchFailed('ENOTFOUND', 'getaddrinfo ENOTFOUND acme.atlassian.net'), /acme\.atlassian\.net was not found/, 4],
+    [fetchFailed(undefined, 'unexpected redirect'), /redirects somewhere else/, 1],
+    [fetchFailed('SELF_SIGNED_CERT_IN_CHAIN', 'self-signed certificate in certificate chain'), /NODE_USE_SYSTEM_CA=1/, 1],
+    [fetchFailed('ECONNRESET', 'read ECONNRESET'), /read ECONNRESET/, 4],
+    [new DOMException('The operation was aborted due to timeout', 'TimeoutError'), /timed out/, 4],
+    [new TypeError('fetch failed', { cause: new AggregateError([Object.assign(new Error('connect ETIMEDOUT 1.2.3.4:443'), { code: 'ETIMEDOUT' })]) }), /connect ETIMEDOUT/, 4],
+  ];
+  for (const [error, says, calls] of cases) {
+    const { f, done } = check(error);
+    await assert.rejects(done, (e: Error) => says.test(e.message) && !e.message.includes('secret-token'), String(says));
+    assert.equal(f.sent.length, calls, String(says));
+  }
+});
+
 // ---- Jira ------------------------------------------------------------------------------
 const jiraIssue = (n: number, status = 'Todo') => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: status }, labels: ['claude'], created: `2026-01-0${n}T00:00:00.000+0100`, updated: '2026-01-09T00:00:00.000+0100' } });
 
