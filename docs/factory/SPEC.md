@@ -90,7 +90,7 @@ Owned by the template (updated by `make factory-update`, not edited in a factory
 | 2. Name | Project name (default: the folder name) | — |
 | 3. Tracker and board | `linear` or `jira`; Linear team key, or Jira site + project key | — |
 | 4. Key | Your API key, typed hidden, saved in `.env` (mode 600) | Signs in, finds the board, warns about missing statuses; asks again when refused |
-| 5. Repos | **Every GitHub repo of the project, any number**: URLs or `owner/name`, each with a role (api, web, mobile, infra, lib, other) | Reachable with your `gh` login; default branch |
+| 5. Repos | **Every GitHub repo of the project, any number**: URLs or `owner/name`, each with a type (`role`: api, web, mobile, database, docs, infra, lib, other) | Reachable with your `gh` login; default branch |
 | 6. Repo safety | — | Branch protection on the default branch, CI on PRs; warns where missing |
 | 7. Write | — | `project.yaml`, `.mcp.json`; clones every repo into `workspace/` |
 
@@ -152,7 +152,7 @@ For each linked repo, the read-only **scout** agent reads the repo once and writ
 | Sensitive paths (auth, migrations, PII, payments, infra) | layout + `data_classes`; drives review routing and compliance |
 | Links to other repos (API clients, shared libs, events) | code + graph |
 
-**The profile is a human gate.** The scout opens the profiles as a PR on the factory; a repo is only used after you merge it. The profile's `check` is that repo's local quality gate (`make pick` runs it before every review and PR): the commands that need no services, such as lint, types and unit tests. Anything that needs services runs in the repo's own CI on the PR, and the factory waits for it to be green. A wrong profile means a wrong gate. The scout re-runs when CI config or build files change and proposes the diff as a PR.
+**The profile is a human gate.** The scout opens the profiles as a PR on the factory; a repo is only used after you merge it. The profile's `check` is that repo's local quality gate (`make pick` runs it before every review and PR): the commands that need no services, such as lint, types and unit tests. Anything that needs services runs in the repo's own CI on the PR, and the factory waits for it to be green. Only a `docs` repo may have an empty `check`; its changes are covered by the review. In a `database` repo every change except a documentation page also gets the compliance review. A wrong profile means a wrong gate. The scout re-runs when CI config or build files change and proposes the diff as a PR.
 
 ---
 

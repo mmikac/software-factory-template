@@ -31,13 +31,12 @@ import { trackerKeys, type TrackerKeys } from './env.ts';
 import { commandEnv } from './git-env.ts';
 import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
-import { DEFAULT_STORAGE, readProject, type RepoLink, type Tracker } from './project.ts';
+import { DEFAULT_STORAGE, ROLES, readProject, roleOf, type RepoLink, type Tracker } from './project.ts';
 import { applySettings, checkSettings, defaultsOf } from './settings.ts';
 import type { BoardConfig, FactoryStatus } from './tracker/adapter.ts';
 import { TrackerError } from './tracker/http.ts';
 import { connect, missingKeys } from './tracker/index.ts';
 
-export const ROLES = ['api', 'web', 'mobile', 'infra', 'lib', 'other'] as const;
 export const PROJECT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 export interface RepoAnswer {
@@ -119,7 +118,7 @@ function validateRepos(repos: RepoAnswer[], taken: string[] = []): string[] {
     if (!p) errors.push(`not a GitHub repo: ${r.url}`);
     else if (seen.has(p.repo)) errors.push(`two repos are named ${p.repo}; the factory names repos by their GitHub name`);
     else seen.add(p.repo);
-    if (!(ROLES as readonly string[]).includes(r.role)) errors.push(`role '${r.role}' for ${r.url}: one of ${ROLES.join(', ')}`);
+    if (!(ROLES as readonly string[]).includes(roleOf(r.role))) errors.push(`role '${r.role}' for ${r.url}: one of ${ROLES.join(', ')}`);
   }
   return errors;
 }
@@ -153,8 +152,8 @@ export interface RepoCheck {
 /** Checks one repo with the user's gh login. Never prints tokens: only API answers. */
 export function checkRepo(answer: RepoAnswer, run: Run = realRun): RepoCheck {
   const p = parseRepo(answer.url);
-  if (!p) return { link: { name: answer.url, owner: '', repo: '', url: answer.url, role: answer.role }, reachable: false, warnings: [] };
-  const link: RepoLink = { name: p.repo, owner: p.owner, repo: p.repo, url: p.url, role: answer.role };
+  if (!p) return { link: { name: answer.url, owner: '', repo: '', url: answer.url, role: roleOf(answer.role) }, reachable: false, warnings: [] };
+  const link: RepoLink = { name: p.repo, owner: p.owner, repo: p.repo, url: p.url, role: roleOf(answer.role) };
   const repo = run('gh', ['api', `repos/${p.owner}/${p.repo}`, '--jq', '.default_branch']);
   if (repo.status !== 0 || !repo.stdout) return { link, reachable: false, warnings: [] };
   link.default_branch = repo.stdout;
@@ -164,7 +163,7 @@ export function checkRepo(answer: RepoAnswer, run: Run = realRun): RepoCheck {
     warnings.push(`no branch protection on ${link.default_branch} (or you can't see it): set it up, SETUP.md section 5`);
   }
   const ci = run('gh', ['api', `repos/${p.owner}/${p.repo}/actions/workflows`, '--jq', '.total_count']);
-  if (ci.status === 0 && Number(ci.stdout) === 0) {
+  if (link.role !== 'docs' && ci.status === 0 && Number(ci.stdout) === 0) {
     warnings.push('no GitHub Actions workflows: nothing will run the tests that need services on its PRs');
   }
   return { link, reachable: true, warnings };
@@ -267,9 +266,9 @@ export function addRepo(factory: string, answer: RepoAnswer, opts: { run?: Run; 
 
 type Ask = (question: string, fallback: string) => Promise<string>;
 
-async function choose(ask: Ask, q: string, options: readonly string[], fallback: string): Promise<string> {
+async function choose(ask: Ask, q: string, options: readonly string[], fallback: string, read = (s: string): string => s.toLowerCase()): Promise<string> {
   for (;;) {
-    const v = (await ask(`${q} (${options.join(' / ')})`, fallback)).toLowerCase();
+    const v = read(await ask(`${q} (${options.join(' / ')})`, fallback));
     if (options.includes(v)) return v;
     console.log(`  please answer one of: ${options.join(', ')}`);
   }
@@ -383,7 +382,7 @@ export async function interview(ask: Ask, defaultName: string, run: Run = realRu
       console.log(`  ${errs.join('; ')}`);
       continue;
     }
-    const role = await choose(ask, '  Role', ROLES, 'api');
+    const role = await choose(ask, '  Type', ROLES, 'api', roleOf);
     const check = checkRepo({ url, role }, run);
     if (!check.reachable) {
       console.log(`  can't reach ${url} with your gh login (gh auth status; is the name right?)`);
@@ -420,7 +419,7 @@ async function main(): Promise<void> {
     const url = flag(args, '--repo') ?? '';
     const role = flag(args, '--role') ?? 'api';
     const c = addRepo(factory, { url, role }, { clone });
-    console.log(`Linked ${c.link.owner}/${c.link.repo} (${role}), default branch ${c.link.default_branch}.`);
+    console.log(`Linked ${c.link.owner}/${c.link.repo} (${c.link.role}), default branch ${c.link.default_branch}.`);
     for (const w of c.warnings) console.log(`  warning: ${w}`);
     console.log('Next: make scan R=' + c.link.name + ' (its profile), then make graph.');
     return;

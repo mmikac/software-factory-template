@@ -28,7 +28,7 @@ reset: $(DEPS) ## Start over: delete this factory's project, clones and history,
 init-clone: $(DEPS) ## Clone the project's repos into workspace/ (again)
 	@node scripts/factory/init.ts clone
 
-add-repo: $(DEPS) ## Link one more GitHub repo: make add-repo REPO=owner/name ROLE=api|web|mobile|infra|lib|other
+add-repo: $(DEPS) ## Link one more GitHub repo: make add-repo REPO=owner/name ROLE=api|web|mobile|database|docs|infra|lib|other
 	@test -n "$(REPO)" || { echo "usage: make add-repo REPO=owner/name ROLE=api"; exit 2; }
 	@node scripts/factory/init.ts add-repo --repo "$(REPO)" --role "$(or $(ROLE),api)"
 

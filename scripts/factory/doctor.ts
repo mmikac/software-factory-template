@@ -78,7 +78,7 @@ export function projectChecks(hub: string, exec: Exec = realExec): Check[] {
     const { profile, errors } = readProfile(hub, r.name);
     if (!profile) out.push({ level: 'warn', what: `${id}: ${errors.join('; ')}`, fix: `make scan R=${r.name}, then review and merge the profiles PR` });
     else if (!profile.approved) out.push({ level: 'warn', what: `${id}: profile not approved: tickets can be refined but not coded`, fix: 'review the commands in the profile and set approved: true' });
-    else out.push({ level: 'ok', what: `${id}: profile approved (check: ${profile.check.join('; ')})` });
+    else out.push({ level: 'ok', what: `${id}: profile approved (check: ${profile.check.join('; ') || 'nothing to run'})` });
   }
   const built = graphBuiltAt(hub);
   out.push(built ? { level: 'ok', what: `code graph updated ${built.toISOString().slice(0, 16)}Z (make pick keeps it current)` } : { level: 'warn', what: `code graph not built (${graphFile(hub)})`, fix: 'make graph' });

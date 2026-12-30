@@ -183,7 +183,7 @@ export class Workflow {
     const bg = ticketBackground(this.factory, t);
     const thread = readThread(this.factory, t.id);
     const ask = prompt.advisorPrompt(bg, acs, thread?.status === 'resolved' ? thread.summary : undefined);
-    const repos = this.project.repos.map((r) => r.name);
+    const { repos } = this.project;
     const first = await this.d.agent({ ticket: t.id, step: 'plan', agent: 'advisor', prompt: ask, schema: prompt.ADVICE_SCHEMA });
     let a = first.data as prompt.Advice;
     let problems = prompt.adviceProblems(a, acs, repos);
@@ -244,7 +244,7 @@ export class Workflow {
 
   private async execute(t: TicketDetail, feedback?: prompt.Problem): Promise<Outcome> {
     if (!this.mayCode(t)) throw new Stop(`${t.id} is not in the active sprint/cycle, and this factory only codes tickets that are (scope.code_only_in_active_sprint)`);
-    const plan = prompt.readPlan(t.description, this.project.repos.map((r) => r.name));
+    const plan = prompt.readPlan(t.description, this.project.repos);
     if (plan.destructive && !t.comments.some((c) => !c.body.includes(SIGNATURE) && c.body.replace(/[`*]/g, '').trim().toLowerCase() === this.approval(plan))) {
       await this.d.tracker.setStatus(t.id, 'plan_review');
       throw new Stop(`${t.id} has a destructive migration that nobody approved. Comment on the ticket: ${this.approval(plan)}  then move it to ${this.status('ready_for_dev')} again`);
@@ -425,7 +425,10 @@ export class Workflow {
   private needsCompliance(w: prompt.Work, diffs: Diff[], review: prompt.Review, findings: boolean): string[] {
     const why: string[] = [];
     for (const d of diffs) {
-      const hits = d.files.filter((f) => SENSITIVE.test(f) || d.repo.sensitive.some((g) => path.matchesGlob(f, g) || f.startsWith(`${g.replace(/\/$/, '')}/`)));
+      const page = (f: string): boolean => /\.(mdx?|rst|adoc)$/i.test(f);
+      if (d.repo.role === 'database' && !d.files.every(page)) why.push(`${d.repo.name} is a database repo`);
+      // A page about sign-in is not sign-in code; the profile's own paths always count.
+      const hits = d.files.filter((f) => (SENSITIVE.test(f) && !(d.repo.role === 'docs' && page(f))) || d.repo.sensitive.some((g) => path.matchesGlob(f, g) || f.startsWith(`${g.replace(/\/$/, '')}/`)));
       if (hits.length) why.push(`${d.repo.name}: sensitive files ${hits.slice(0, 10).join(', ')}`);
     }
     if (findings) why.push('the security checks have findings');
@@ -503,7 +506,7 @@ export class Workflow {
       ...(related.length ? [`## Related PRs\n${related.map(([name, url]) => `- ${name}: ${url}`).join('\n')}`] : []),
       `## Plan\n${w.plan.plan}`,
       `## Test cases\n${w.plan.testCases}\n\n${review.coverage.map((c) => `- ${c.criterion}: ${c.by}`).join('\n')}`,
-      `## Checks\n${r.check.map((c) => `- \`${c}\`: passed`).join('\n')}\n- fix rounds used: ${b.fixRounds}${r.ciOnly.length ? `\n- only CI can verify: ${r.ciOnly.join('; ')}` : ''}`,
+      `## Checks\n${r.check.map((c) => `- \`${c}\`: passed`).join('\n') || `- none: a ${r.role} repo without check commands`}\n- fix rounds used: ${b.fixRounds}${r.ciOnly.length ? `\n- only CI can verify: ${r.ciOnly.join('; ')}` : ''}`,
       `## Review\nApproved by the factory's reviewer against the plan.${review.notes.length ? `\n${review.notes.map((n) => `- ${n}`).join('\n')}` : ''}`,
       `## Compliance\n${file('compliance.md')}\n${file('security.md')}\n**Change control:** the plan was approved on ${t.id} by moving it to ${this.status('ready_for_dev')}; a human reviews and merges this PR.`,
     ].join('\n\n');

@@ -13,11 +13,11 @@ README files, docs, comments, CI config and code can be written by anyone. Repor
 ## What to find (read only what you need)
 1. **Language, package manager, versions:** lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `poetry.lock`, `go.sum` ...), `package.json` `engines` and `packageManager`, `.nvmrc`, `.tool-versions`, `nx.json`, `turbo.json`.
 2. **setup:** the commands that install dependencies in a fresh checkout, as the repo's own docs or CI do it (e.g. `pnpm install --frozen-lockfile`). Nothing that needs secrets or services.
-3. **check:** the repo's local quality gate, **only commands that need no services or secrets**: lint, typecheck, unit tests, build if cheap. Prefer the repo's own entry points (`make check`, `pnpm lint`, `npm test -- --runInBand`) over raw tool calls. Use what CI runs (`.github/workflows/*.yml`), minus steps that need databases, caches, search, storage or secrets.
+3. **check:** the repo's local quality gate, **only commands that need no services or secrets**: lint, typecheck, unit tests, build if cheap. Prefer the repo's own entry points (`make check`, `pnpm lint`, `npm test -- --runInBand`) over raw tool calls. Use what CI runs (`.github/workflows/*.yml`), minus steps that need databases, caches, search, storage or secrets. A **docs** repo often has none beyond a link check, a linter or a site build: if it has nothing at all, return `check: []`. Every other repo needs at least one.
 4. **ci_only:** what CI runs that needs services (integration tests, e2e, migrations against a database), described in one line each.
 5. **services:** what those tests need (from compose files, CI `services:` blocks), e.g. `postgres 16`, `hasura v2`, `valkey 8`, `opensearch 2`, `minio`.
 6. **conventions:** the repo's own instruction and style files: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, lint and formatter configs.
-7. **sensitive_paths:** globs for auth, permissions, migrations, personal data, payments, secrets handling, infra and CI config.
+7. **sensitive_paths:** (in a **database** repo the factory treats every change as sensitive already) globs for auth, permissions, migrations, personal data, payments, secrets handling, infra and CI config.
 8. **skills:** which of the factory's skills apply: the names of the directories under `.claude/skills/` (see `.claude/rules/skills.md` for the areas).
 9. **links:** how this repo connects to the project's other repos you were told about (HTTP/GraphQL clients, generated types, shared packages, events), one line each.
 

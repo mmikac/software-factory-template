@@ -150,5 +150,8 @@ test('validateProfile', () => {
   assert.deepEqual(validateProfile({ repo: 'api', approved: false, check: ['make test'] }, 'api'), []);
   assert.match(validateProfile({ repo: 'api', approved: 'yes', check: [] }, 'api').join(), /approved.*check needs/);
   assert.match(validateProfile({ repo: 'web', approved: true, check: ['x'] }, 'api').join(), /expected 'api'/);
+  assert.deepEqual(validateProfile({ repo: 'api', approved: true, check: [] }, 'api', 'docs'), [], 'a docs repo may have nothing to run');
+  assert.match(validateProfile({ repo: 'api', approved: true }, 'api', 'docs').join(), /check must be there/, 'but its profile says so');
+  assert.match(validateProfile({ repo: 'api', approved: true, check: [] }, 'api', 'database').join(), /check needs/);
   assert.match(validateProfile({ repo: 'api', approved: true, check: 'make test' }, 'api').join(), /check must be a list/);
 });

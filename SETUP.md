@@ -33,7 +33,7 @@ Asks only what it can't know: your board and your repos. It checks the answers, 
 | Tracker: `linear` or `jira` | `linear` |
 | Linear team key, or Jira site + project key (the prefix of ticket ids) | `SHOP`, or `acme.atlassian.net` (a pasted link works too) + `SHOP` |
 | Your tracker API key (typed hidden; signs in and checks the board right away) | see section 4.1 |
-| Every GitHub repo, one per line (URL or `owner/name`), each with a role: api, web, mobile, infra, lib, other | `acme/shop-api` (api) |
+| Every GitHub repo, one per line (URL or `owner/name`), each with a type: api, web, mobile, database, docs, infra, lib, other | `acme/shop-api` (api) |
 
 Everything else has a default. Change it any time in the Factory UI: `make ui`, then **Settings** (docs/adr/0016).
 
@@ -52,8 +52,13 @@ They are saved in `project.yaml`: commit it to share them.
 
 It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login (reachable, default branch, branch protection, CI), warning where protection or CI is missing. Then it writes, at the factory's root, `project.yaml` (the project; its `settings:` are layered over the template's defaults in `factory.config.yaml`) and `.mcp.json` (the agents' code graph server). **Commit both**, so your team shares the factory. The key goes into `.env` (gitignored, readable by you only). It clones the repos into `workspace/` (gitignored). Nothing is written into your repos. Non-interactive: `make init ARGS="--answers answers.json"` (fields: see `Answers` in `scripts/factory/init.ts`; the key comes from `.env` or the environment).
 
+**Repo types** tell the agents what each repo is for. Two also change how a ticket runs:
+- **docs** (or `documentation`): the advisor plans an update here when a ticket changes something the docs describe. A docs repo may have no check commands (`check: []` in its profile), and a ticket that changes only docs needs no automated tests; the review still runs.
+- **database** (or `db`): schema changes, migrations and Hasura metadata go here, and every change except a documentation page also gets the compliance review.
+
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
+  To change a repo's type, edit its `role` in `project.yaml`;
 - `make reset` starts over: it shows what it deletes (`project.yaml`, `.mcp.json`, `profiles/`, `workspace/`, `.factory/`), asks, and then you can run `make init` again. GitHub and the board aren't touched, and the tracker key stays unless you add `KEY=1`. It stops when a ticket's work was never pushed (`FORCE=1` deletes that too);
 - `make init-clone` clones any missing repos again (for example on a new laptop);
 - `make project` shows the project.

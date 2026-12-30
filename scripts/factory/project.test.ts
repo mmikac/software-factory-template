@@ -23,6 +23,8 @@ test('readProject reads project.yaml at the factory root, and says what to do wi
   assert.deepEqual([p.name, p.tracker, p.keys, p.compliance, p.storage], ['shop', 'jira', ['SHOP'], [], 'hetzner']);
   writeFileSync(path.join(f, 'project.yaml'), 'name: shop\ntracker: jira\nrepos: []\nstorage: { s3: { provider: none } }\n');
   assert.equal(readProject(f).storage, 'none');
+  writeFileSync(path.join(f, 'project.yaml'), 'tracker: jira\nrepos: [{ name: a, role: Documentation }, { name: b }]\n');
+  assert.deepEqual(readProject(f).repos.map((r) => r.role), ['docs', 'other'], 'a role edited by hand works too');
   writeFileSync(path.join(f, 'project.yaml'), 'tracker: trello\nrepos: []\n');
   assert.throws(() => readProject(f), /tracker must be linear or jira/);
 });

@@ -63,9 +63,22 @@ export interface RepoInfo {
   dir?: string;
 }
 
+/** What the agents must know about a type of repo that its name doesn't say. */
+const ROLE_NOTES = new Map([
+  ['docs', "the project's documentation. Plan a change here when the ticket changes something it describes. Its test cases may be `manual`; search it with Grep, the code graph may not know it"],
+  ['database', 'the schema, migrations, seeds and database metadata live here. Every schema change goes here, not in the repos that use it; the plan says in which order the repos are deployed'],
+]);
+
+export type RepoRef = Pick<RepoInfo, 'name' | 'role'>;
+
+/** Docs alone need no automated test: there may be nothing to run. Anything next to them does. */
+const onlyDocs = (names: string[], repos: RepoRef[]): boolean => names.length > 0 && names.every((n) => repos.find((r) => r.name === n)?.role === 'docs');
+
 function repoText(r: RepoInfo): string {
+  const note = ROLE_NOTES.get(r.role);
   return [
     `- ${r.name} (${r.role}, default branch ${r.branch})${r.dir ? ` worktree: ${r.dir}` : ''}`,
+    ...(note ? [`  - ${note}`] : []),
     ...(r.check.length ? [`  - checks: ${r.check.map((c) => `\`${c}\``).join(', ')}`] : []),
     ...(r.ciOnly.length ? [`  - only its CI can run: ${r.ciOnly.join('; ')}`] : []),
     ...(r.conventions.length ? [`  - its conventions: ${r.conventions.join(', ')}`] : []),
@@ -117,7 +130,7 @@ export interface Advice {
 }
 
 /** Why the advice can't be used; empty when it can. Code checks this, not another model. */
-export function adviceProblems(a: Advice, acs: Criterion[], repos: string[]): string[] {
+export function adviceProblems(a: Advice, acs: Criterion[], repos: RepoRef[]): string[] {
   const out: string[] = [];
   if (a.result === 'questions' && !a.questions?.some((q) => q.trim())) out.push('result is questions, but there are none');
   if (a.result === 'split') {
@@ -128,14 +141,14 @@ export function adviceProblems(a: Advice, acs: Criterion[], repos: string[]): st
     if (!a.plan?.trim()) out.push('plan is empty');
     if (!a.compliance?.trim()) out.push('compliance is empty: name the standards and the data touched, or say none');
     if (!a.repos?.length) out.push('repos is empty');
-    for (const r of a.repos ?? []) if (!repos.includes(r)) out.push(`'${r}' is not a repo of this project (${repos.join(', ')})`);
+    for (const r of a.repos ?? []) if (!repos.some((x) => x.name === r)) out.push(`'${r}' is not a repo of this project (${repos.map((x) => x.name).join(', ')})`);
     const cases = a.test_cases ?? [];
     for (const c of acs) if (!cases.some((t) => t.criterion === c.id)) out.push(`${c.id} has no test case`);
     for (const t of cases) {
       if (!acs.some((c) => c.id === t.criterion)) out.push(`test case for unknown criterion '${t.criterion}'`);
       if (!a.repos?.includes(t.repo)) out.push(`test case for ${t.criterion} is in '${t.repo}', which the plan does not change`);
     }
-    if (cases.length && cases.every((t) => t.level === 'manual')) out.push('no test case is automated');
+    if (cases.length && cases.every((t) => t.level === 'manual') && !onlyDocs(a.repos ?? [], repos)) out.push('no test case is automated');
   }
   return out;
 }
@@ -176,15 +189,15 @@ export interface ApprovedPlan {
 }
 
 /** Reads the plan back from the ticket, as the human approved (and maybe edited) it. */
-export function readPlan(description: string, repos: string[]): ApprovedPlan {
+export function readPlan(description: string, repos: RepoRef[]): ApprovedPlan {
   const plan = section(description, 'Plan');
   const testCases = section(description, 'Test cases');
   if (!plan || !testCases) throw new Error('the ticket has no Plan and Test cases sections. Move it to Todo so the advisor plans it first');
   const line = /^\W*Repos:?\W*(.*)$/im.exec(plan)?.[1] ?? '';
-  const named = [...line.matchAll(/[\w.-]+/g)].map((m) => m[0]).filter((r) => repos.includes(r));
-  if (!named.length) throw new Error(`the plan has no "Repos:" line naming this project's repos (${repos.join(', ')})`);
+  const named = [...line.matchAll(/[\w.-]+/g)].map((m) => m[0]).filter((n) => repos.some((r) => r.name === n));
+  if (!named.length) throw new Error(`the plan has no "Repos:" line naming this project's repos (${repos.map((r) => r.name).join(', ')})`);
   const testIds = [...new Set(testCases.match(/\bAC\d+-T\d+\b/g) ?? [])];
-  if (!testIds.length) throw new Error('the Test cases section has no automated test case (AC1-T1, ...)');
+  if (!testIds.length && !onlyDocs(named, repos)) throw new Error('the Test cases section has no automated test case (AC1-T1, ...)');
   return { plan, compliance: section(description, 'Compliance'), testCases, repos: [...new Set(named)], testIds, destructive: plan.includes('DESTRUCTIVE MIGRATION'), hash: hash(`${plan}\n${testCases}`) };
 }
 

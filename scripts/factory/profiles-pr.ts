@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { commandEnv } from './git-env.ts';
-import { validateProfile } from './profile.ts';
+import { roleIn, validateProfile } from './profile.ts';
 import { branchPrefix } from './workspace.ts';
 
 export type Exec = (cmd: string, args: string[], cwd: string) => { status: number | null; out: string };
@@ -39,7 +39,7 @@ export function openProfilesPr(hub: string, exec: Exec = realExec, now = new Dat
   if (!files.length) throw new Error(`no scanned profiles in ${src}`);
   for (const f of files) {
     const repo = f.replace(/\.yaml$/, '');
-    const errors = validateProfile(parse(readFileSync(path.join(src, f), 'utf8')) as unknown, repo);
+    const errors = validateProfile(parse(readFileSync(path.join(src, f), 'utf8')) as unknown, repo, roleIn(hub, repo));
     if (errors.length) throw new Error(`${f}: ${errors.join('; ')}`);
   }
   const base = defaultBranch(hub, exec);

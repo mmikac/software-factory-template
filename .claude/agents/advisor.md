@@ -23,10 +23,10 @@ Read all of it: description, every comment, parent, sub-tickets and links. Work 
 
 **`plan`** otherwise:
 - `plan`: markdown. The approach, and the alternatives you rejected with why; per repo, the files to add or change; data and API changes, and the order to deploy them across repos; risks; what is out of scope. Use `###` headings or lower. Don't repeat the ticket.
-- `repos`: every repo that changes, and no other.
+- `repos`: every repo that changes, and no other. If the project has a docs repo that describes what changes, it is one of them; if it has a database repo, schema changes go there.
 - `destructive_migration`: true for any drop, rename, type change, data rewrite, or NOT NULL on existing data.
 - `compliance`: the standards that apply; the personal, card or health data touched, or none; the access rule of every new operation; what a human must decide.
-- `test_cases`: at least one per criterion (`AC1`, `AC2`, as numbered in the prompt), in the repo where the test will live. Given / when / then with concrete values, failure paths included. `level` is `unit`, `integration`, `e2e`, or `manual` only when it can't be automated.
+- `test_cases`: at least one per criterion (`AC1`, `AC2`, as numbered in the prompt), in the repo where the test will live. Given / when / then with concrete values, failure paths included. `level` is `unit`, `integration`, `e2e`, or `manual` only when it can't be automated, as in a docs repo without checks.
 
 ## In the question chat
 You are told when you are in it. Explain what the code does today, give options with their trade-offs and your recommendation, and follow up when an answer is ambiguous. Keep it short.

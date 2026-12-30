@@ -140,6 +140,17 @@ test('init refuses unreachable repos and writes nothing', () => {
   }
 });
 
+test('docs and database are repo types, also under their other names', () => {
+  const linked = (role: string) => checkRepo({ url: 'acme/x', role }, fakeGh({ noCi: ['acme/x'] }).run);
+  for (const [typed, role] of [['docs', 'docs'], ['documentation', 'docs'], ['Database', 'database'], ['db', 'database'], ['api', 'api']]) {
+    assert.deepEqual(validate(answers({ repos: [{ url: 'acme/x', role: typed }] })), [], typed);
+    assert.equal(linked(typed).link.role, role);
+  }
+  assert.match(validate(answers({ repos: [{ url: 'acme/x', role: 'constructor' }] })).join(), /role 'constructor'.*database, docs/);
+  assert.match(linked('database').warnings.join(), /GitHub Actions/);
+  assert.deepEqual(linked('docs').warnings, [], 'a docs repo has no tests that need services');
+});
+
 test('add-repo links one more repo, keeps the comments and refuses duplicates', () => {
   const f = factory();
   try {

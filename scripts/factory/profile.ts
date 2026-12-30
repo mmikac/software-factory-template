@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { profilesDir } from './paths.ts';
+import { hasProject, readProject } from './project.ts';
 
 export interface Profile {
   repo: string;
@@ -41,7 +42,7 @@ export function profilePath(factory: string, repo: string): string {
 }
 
 /** Returns the problems with a parsed profile; empty when it is usable. */
-export function validateProfile(data: unknown, repo: string): string[] {
+export function validateProfile(data: unknown, repo: string, role = 'other'): string[] {
   if (!data || typeof data !== 'object') return [`profile for ${repo} is empty or not a YAML map`];
   const d = data as Record<string, unknown>;
   const errors: string[] = [];
@@ -51,15 +52,22 @@ export function validateProfile(data: unknown, repo: string): string[] {
     const v = d[key];
     if (v !== undefined && !(Array.isArray(v) && v.every((x) => typeof x === 'string'))) errors.push(`${key} must be a list of strings`);
   }
-  if (!Array.isArray(d.check) || d.check.length === 0) errors.push('check needs at least one command');
+  if (role === 'docs') {
+    if (d.check === undefined) errors.push('check must be there; check: [] says that this docs repo has nothing to run');
+  } else if (!Array.isArray(d.check) || d.check.length === 0) errors.push('check needs at least one command');
   return errors;
+}
+
+/** The repo's role in project.yaml; undefined when it is not linked. */
+export function roleIn(factory: string, repo: string): string | undefined {
+  return hasProject(factory) ? readProject(factory).repos.find((r) => r.name === repo)?.role : undefined;
 }
 
 export function readProfile(factory: string, repo: string): { profile?: Profile; errors: string[] } {
   const file = profilePath(factory, repo);
   if (!existsSync(file)) return { errors: [`no profile for ${repo} (make scan)`] };
   const data = parse(readFileSync(file, 'utf8')) as unknown;
-  const errors = validateProfile(data, repo);
+  const errors = validateProfile(data, repo, roleIn(factory, repo));
   if (errors.length) return { errors: errors.map((e) => `${path.basename(file)}: ${e}`) };
   const d = data as Record<string, unknown>;
   const list = (k: string): string[] => (d[k] as string[] | undefined) ?? [];
@@ -84,12 +92,13 @@ export function readProfile(factory: string, repo: string): { profile?: Profile;
 
 // CLI: node scripts/factory/profile.ts validate <file> <repo>
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const [cmd, file, repo] = process.argv.slice(2);
   if (cmd !== 'validate' || !file || !repo) {
     process.stderr.write('usage: profile.ts validate <file> <repo>\n');
     process.exit(2);
   }
-  const errors = existsSync(file) ? validateProfile(parse(readFileSync(file, 'utf8')) as unknown, repo) : [`no such file: ${file}`];
+  const errors = existsSync(file) ? validateProfile(parse(readFileSync(file, 'utf8')) as unknown, repo, roleIn(factory, repo)) : [`no such file: ${file}`];
   if (errors.length) {
     process.stderr.write(errors.map((e) => `invalid: ${e}`).join('\n') + '\n');
     process.exit(1);

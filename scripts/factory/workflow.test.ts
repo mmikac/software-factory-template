@@ -283,6 +283,41 @@ test('sensitive changes get the compliance agent; a human decision is asked once
   assert.match(readFileSync(path.join(factory, '.factory/evidence/SHOP-1/compliance.md'), 'utf8'), /Decided by a human/);
 });
 
+/** Makes `api` a repo of this type; a docs repo has nothing to run. */
+function retype(role: string): void {
+  const file = path.join(factory, 'project.yaml');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('role: api', `role: ${role}`));
+  if (role === 'docs') writeFileSync(path.join(factory, 'profiles', 'api.yaml'), 'repo: api\napproved: true\ncheck: []\n');
+}
+const BY_HAND: Advice = { ...PLAN, test_cases: PLAN.test_cases?.map((t) => ({ ...t, level: 'manual' })) };
+
+test('a docs repo needs no automated tests or checks; the review covers it', async () => {
+  retype('docs');
+  const w = world(await approvedTicket(BY_HAND), [() => commit('api', 'authentication.md', 'How to sign in'), APPROVE]);
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.equal(w.checks, 0);
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer'], 'a page about sign-in is not sign-in code');
+  assert.match(w.runs[0].prompt, /api \(docs[\s\S]*documentation/);
+  const body = readFileSync(w.gh.find((a) => a[1] === 'create')?.at(-1) ?? '', 'utf8');
+  assert.match(body, /## Checks\n- none: a docs repo without check commands/);
+});
+
+test('code in the plan still needs an automated test, also next to docs', async () => {
+  const file = path.join(factory, 'project.yaml');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/(name: web.*)role: api/, '$1role: docs'));
+  const w = world(ticket('todo'), [{ ...BY_HAND, repos: ['api', 'web'] }, PLAN]);
+  await w.pick();
+  assert.match(w.runs[1].prompt, /no test case is automated/);
+});
+
+test('every change in a database repo gets the compliance agent', async () => {
+  retype('database');
+  const w = world(await approvedTicket(), [goodCode, APPROVE, { verdict: 'pass', blocking: [], for_human: [], evidence: 'ok' }]);
+  await w.pick();
+  assert.deepEqual(w.runs.map((r) => r.agent), ['coder', 'reviewer', 'compliance']);
+  assert.match(w.runs[2].prompt, /api is a database repo/);
+});
+
 test('three failed rounds stop the ticket and say what was tried', async () => {
   const w = world(await approvedTicket(), [goodCode, () => {}, () => {}], { check: () => false });
   const o = await w.pick();

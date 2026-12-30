@@ -14,6 +14,16 @@ import { projectFile } from './paths.ts';
 
 export type Tracker = 'linear' | 'jira';
 
+/** What a linked repo is. `docs` and `database` also change the workflow: docs may have nothing to run, a database is always sensitive. */
+export const ROLES = ['api', 'web', 'mobile', 'database', 'docs', 'infra', 'lib', 'other'] as const;
+const ROLE_NAMES = new Map([['documentation', 'docs'], ['doc', 'docs'], ['db', 'database']]);
+
+/** The role a person typed, under its usual name. Unknown ones come back as they are, for the caller to refuse. */
+export function roleOf(input: string): string {
+  const role = input.trim().toLowerCase();
+  return ROLE_NAMES.get(role) ?? role;
+}
+
 export interface RepoLink {
   /** Short name, unique in the project: the GitHub repo name. */
   name: string;
@@ -58,7 +68,7 @@ export function readProject(factory: string): Project {
     tracker: data.tracker,
     board: data.board ?? {},
     keys: (data.keys ?? []).map((k) => String(k).toUpperCase()),
-    repos: data.repos,
+    repos: data.repos.map((r) => ({ ...r, role: roleOf(String(r.role ?? 'other')) })),
     compliance: data.compliance ?? [],
     storage: String(data.storage?.s3?.provider ?? DEFAULT_STORAGE),
   };
@@ -85,7 +95,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (cmd === 'show') {
       const board = p.tracker === 'linear' ? `Linear team ${p.board.team ?? ''}` : `Jira ${p.board.site ?? ''} ${p.board.project ?? ''}`;
       console.log(`${p.name}: ${board}, keys ${p.keys.join(',')}`);
-      for (const r of p.repos) console.log(`  ${r.name.padEnd(24)} ${r.role.padEnd(7)} ${r.url}`);
+      for (const r of p.repos) console.log(`  ${r.name.padEnd(24)} ${r.role.padEnd(8)} ${r.url}`);
     } else if (cmd === 'check-ticket' && arg) {
       checkTicket(p, arg);
     } else {

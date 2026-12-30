@@ -204,6 +204,7 @@ export function runChecks(hub: string, ticket?: string, exec: Exec = realExec, s
       report.push(`FAIL ${w.ticket}/${w.repo}: ${profile ? 'profile not approved yet (review it and set approved: true)' : errors.join('; ')}`);
       continue;
     }
+    if (!profile.check.length) report.push(`ok   ${w.ticket}/${w.repo}: nothing to run, the review covers it`);
     for (const cmd of profile.check) {
       const r = shell(cmd, w.dir);
       if (r.status === 0) report.push(`ok   ${w.ticket}/${w.repo}: ${cmd}`);
