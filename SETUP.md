@@ -8,7 +8,7 @@ A factory is a pure Claude Code setup for **one project**: one Linear or Jira bo
 
 ## 1. Prerequisites
 - Git and GNU Make.
-- Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions: the factory's scripts are TypeScript run by Node, and its state is in Node's built-in SQLite) and Corepack (`corepack enable` gives you the pinned pnpm).
+- Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions: the factory's scripts are TypeScript run by Node, and its state is in Node's built-in SQLite) and Corepack (`corepack enable` gives you the pnpm version pinned in `package.json`; the first command asks once before downloading it: answer yes).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) and the GitHub CLI (`gh`), signed in (`gh auth login`).
 - [graphify](https://github.com/Graphify-Labs/graphify) for the code graph: `pipx install "graphifyy[mcp]==0.9.131"`.
 - An API key for your tracker (section 4.1).
