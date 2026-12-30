@@ -255,6 +255,7 @@ Changelog and tags per repo, staging deploy with migrations, smoke tests, **your
 - **Labels:** `claude` (eligible), `claude-working` (lock), `claude-blocked` (breaker fired).
 - **Linear and Jira from Phase 1:** each factory picks one. Jira sprints play the role of Linear cycles, and the board's statuses are mapped to the factory's in `project.yaml`.
 - **Ticket template:** Context, Acceptance criteria, Questions, Plan (per repo), Test cases, Compliance, Done when.
+- **GitHub sign-in:** the developer's `gh` login only. The factory's git commands use it over HTTPS or SSH, whichever `gh` is set to (`scripts/factory/git-env.ts`), without writing to any git config, and never prompt.
 - **GitHub** (`scripts/factory/github.ts`): PRs, checks and reviews per linked repo, via `gh` (Phase 1) or a GitHub App installed only on the linked repos (Phase 2). Branches are `<prefix><ticket-id>` in every repo, e.g. `bugfix/shop-12`: the ticket's label or type decides the prefix, and a ticket keeps its first branch.
 
 ---

@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from './config.ts';
 import { agentEnv } from './env.ts';
+import { commandEnv } from './git-env.ts';
 import { workspaceRoot, worktreesRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
 import { checkTicket, readProject, type Project, type RepoLink } from './project.ts';
@@ -31,7 +32,7 @@ const BUFFER = 64 * 1024 * 1024;
 
 /** `out` is stdout; when the command failed, stderr too, so messages say why. */
 export const realExec: Exec = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: BUFFER });
+  const r = spawnSync(cmd, args, { cwd, env: commandEnv(cmd), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: BUFFER });
   if (r.error) return { status: null, out: r.error.message };
   return { status: r.status, out: `${r.stdout}${r.status === 0 ? '' : r.stderr}`.trim() };
 };

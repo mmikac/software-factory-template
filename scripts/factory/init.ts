@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { Document, parseDocument } from 'yaml';
 import { getPath, loadConfig } from './config.ts';
 import { trackerKeys, type TrackerKeys } from './env.ts';
+import { commandEnv } from './git-env.ts';
 import { GRAPH_SERVER } from './graph.ts';
 import { mcpFile, profilesDir, projectFile, workspaceRoot } from './paths.ts';
 import { DEFAULT_STORAGE, readProject, type RepoLink, type Tracker } from './project.ts';
@@ -60,7 +61,8 @@ export interface Answers {
 export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
 
 const realRun: Run = (cmd, args) => {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  // git's own message says why a clone failed.
+  const r = spawnSync(cmd, args, { env: commandEnv(cmd), encoding: 'utf8', stdio: ['ignore', 'pipe', cmd === 'git' ? 'inherit' : 'pipe'] });
   return { status: r.error ? null : r.status, stdout: (r.stdout ?? '').trim() };
 };
 

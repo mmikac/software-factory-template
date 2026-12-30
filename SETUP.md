@@ -17,7 +17,7 @@ A factory is a pure Claude Code setup for **one project**: one Linear or Jira bo
 Make the factory: on GitHub, **Use this template** into a new repo, for example `acme/shop-factory`, then clone that. Don't run a project from a clone of the template itself: `project.yaml` and the profiles PR (`make scan`) belong to the factory's own repo, and would end up in the template.
 
 ```bash
-git clone https://github.com/acme/shop-factory.git && cd shop-factory
+gh repo clone acme/shop-factory && cd shop-factory
 nvm use          # Node 24 from .nvmrc (or install it another way)
 corepack enable
 make init        # installs the factory's packages, then connects the project (section 2)
@@ -165,9 +165,11 @@ Everything the factory does on the board shows up as you. Agents never get the k
 
 ### 4.2 GitHub CLI
 ```bash
-gh auth login     # HTTPS, with repo scope; the factory pushes branches and opens PRs with it
+gh auth login     # HTTPS or SSH, whichever you use
 gh auth status
 ```
+This is the only GitHub sign-in. The factory's own git commands (clone, fetch, push) use it too: over SSH with your keys if `gh` is set to SSH, otherwise over HTTPS with `gh`'s login. They never ask for a username or password. To switch: `gh config set git_protocol ssh --host github.com`. The git commands you type yourself follow your own git setup; `gh auth setup-git` makes HTTPS ones use the `gh` login as well.
+
 In a `make pick`, code pushes the branch and opens the PRs after the checks and the review; the agents are blocked from doing it. `gh pr merge` is denied everywhere.
 
 ## 5. GitHub branch protection (every linked repo, and the factory)
