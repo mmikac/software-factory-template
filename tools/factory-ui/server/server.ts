@@ -12,10 +12,12 @@
 //   GET  /api/runs                  runs started here: what each is doing, or how it ended
 //   POST /api/run/<ID>/start        {}           take the ticket through its next step (docs/adr/0018)
 //   POST /api/run/<ID>/stop         {}
+//   GET  /api/autopilot             whether it is on, and what it is doing
+//   POST /api/autopilot             { on }       let it start your tickets' next steps by itself (docs/adr/0019)
 //   GET  /api/settings              the factory's settings (docs/adr/0016)
 //   POST /api/settings              { revision, values }  save the changed ones in project.yaml
 //
-// The chat, the runs and the settings are the only things that write. Approving plans and
+// The chat, the runs (by hand or by autopilot) and the settings are the only things that write. Approving plans and
 // merging stay in the tracker and GitHub: a run stops at both, as on the command line. Defences: binds 127.0.0.1 and refuses other Host headers (no DNS
 // rebinding); a POST needs this server's Origin, a JSON body under 32 KB and the
 // request token from the page in x-factory-token (no cross-site requests); strict CSP.
@@ -29,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
 import { hasProject } from '../../../scripts/factory/project.ts';
 import { readSettings, saveSettings, SettingsError } from '../../../scripts/factory/settings.ts';
+import { Autopilot } from './autopilot.ts';
 import { ChatError, ChatService } from './chat.ts';
 import { collect } from './data.ts';
 import { realRunDeps, RunService } from './runs.ts';
@@ -49,6 +52,7 @@ export interface HandlerOptions {
   clientFile?: string;
   chat?: ChatService;
   runs?: RunService;
+  autopilot?: Autopilot;
   /** The request token the page carries; random per server start. */
   token?: string;
 }
@@ -75,6 +79,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
   const clientFile = opts.clientFile ?? path.join(hub, '.factory', 'ui', 'app.js');
   const chat = opts.chat ?? new ChatService(hub);
   const runs = opts.runs ?? new RunService(hub);
+  const autopilot = opts.autopilot ?? new Autopilot(hub, runs);
   const token = opts.token ?? randomBytes(24).toString('hex');
   const origins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
 
@@ -94,7 +99,8 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
     try {
       if (req.method === 'POST') {
         const settings = url.pathname === '/api/settings';
-        if (!chatRoute?.[2] && !runRoute && !settings) return send(405, 'text/plain', 'method not allowed\n');
+        const pilot = url.pathname === '/api/autopilot';
+        if (!chatRoute?.[2] && !runRoute && !settings && !pilot) return send(405, 'text/plain', 'method not allowed\n');
         if (!origins.has(String(req.headers.origin ?? ''))) return send(403, 'text/plain', 'cross-origin request refused\n');
         if (!sameToken(String(req.headers['x-factory-token'] ?? ''), token)) return send(403, 'text/plain', 'missing or wrong request token: reload the page\n');
         if (!/^application\/json\b/.test(String(req.headers['content-type'] ?? ''))) return send(415, 'text/plain', 'JSON only\n');
@@ -112,6 +118,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
           return json(400, { error: 'not JSON' });
         }
         if (runRoute) return json(200, runs[runRoute[2] as 'start' | 'stop'](runRoute[1]));
+        if (pilot) return json(200, autopilot.set(body.on));
         if (!chatRoute) return json(200, saveSettings(hub, body));
         const id = chatRoute[1].toUpperCase();
         if (chatRoute[2] === 'message') return json(200, await chat.send(id, body.text));
@@ -129,6 +136,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
       }
       if (url.pathname === '/api/state') return json(200, collect(hub));
       if (url.pathname === '/api/settings') return json(200, readSettings(hub));
+      if (url.pathname === '/api/autopilot') return json(200, autopilot.view());
       if (url.pathname === '/api/runs') return json(200, runs.list());
       if (url.pathname === '/api/chats') return json(200, chat.list());
       if (chatRoute && !chatRoute[2]) return json(200, chat.get(chatRoute[1]));
@@ -144,9 +152,20 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(ui, '../..');
   const port = Number(process.env.FACTORY_UI_PORT || getPath(loadConfig(hub), 'ui.port') || 4310);
-  let ended = (): void => {};
-  const runs = new RunService(hub, realRunDeps(hub, () => ended()));
-  const h = handler(hub, port, { runs });
+  /** Copies the board now instead of in a minute. Set once there is a board to copy. */
+  let refresh: (() => void) | undefined;
+  const runs = new RunService(
+    hub,
+    realRunDeps(hub, (run) => {
+      autopilot.ended(run);
+      refresh?.();
+    }),
+  );
+  const autopilot = new Autopilot(hub, runs, () => {
+    if (!refresh) throw new ChatError(409, 'this factory was set up after the page was started: restart make ui');
+    refresh();
+  });
+  const h = handler(hub, port, { runs, autopilot });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.once(signal, () => {
       const cut = runs.close();
@@ -163,21 +182,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     let timer: NodeJS.Timeout | undefined;
     let syncing = false;
     let soon = false;
-    const again = (): void => {
+    const again = (copied: boolean): void => {
       syncing = false;
-      if (soon) syncOnce();
-      else timer = setTimeout(syncOnce, every);
+      if (soon) return syncOnce(); // something changed while it was copying: this copy may be old
+      autopilot.tick(copied);
+      timer = setTimeout(syncOnce, every);
     };
     const syncOnce = (): void => {
       clearTimeout(timer);
       syncing = true;
       soon = false;
       const child = spawn(process.execPath, [path.join(hub, 'scripts', 'factory', 'sync.ts')], { cwd: hub, stdio: 'ignore' });
-      child.once('error', again);
-      child.once('exit', again);
+      child.once('error', () => again(false));
+      child.once('exit', (code) => again(code === 0));
     };
     // A run just moved its ticket: show that now, not in a minute.
-    ended = () => {
+    refresh = () => {
       if (syncing) soon = true;
       else syncOnce();
     };

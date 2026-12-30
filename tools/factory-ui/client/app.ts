@@ -112,6 +112,11 @@ interface Settings {
   settings: Setting[];
 }
 
+interface Pilot {
+  on: boolean;
+  note: string;
+}
+
 type Child = Node | string | number | null | undefined | false;
 
 function h(tag: string, attrs: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElement {
@@ -142,6 +147,7 @@ const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"
 let state: State | null = null;
 let chats: Thread[] = [];
 let runs: Run[] = [];
+let pilot: Pilot = { on: false, note: '' };
 /** A run the page could not start or stop, and why. */
 let runError: { ticket: string; text: string } | null = null;
 /** The ended run whose result the human closed, by its start time. */
@@ -158,6 +164,7 @@ let edits = new Map<string, SettingValue>();
 let settingsNote: { error: boolean; text: string } | null = null;
 const main = document.getElementById('main')!;
 const runbar = document.getElementById('runbar')!;
+const pilotSwitch = document.getElementById('autopilot')!;
 const drawer = document.getElementById('drawer')!;
 
 async function api<T>(p: string, body?: unknown): Promise<T> {
@@ -201,7 +208,7 @@ function runPanel(r: Run): HTMLElement {
       live(r) ? h('span', { class: 'muted' }, r.at ? `step ${r.at.n} of ${r.at.of} · ` : '', clock(Date.now() - Date.parse(r.startedAt))) : null,
       drawerView?.kind === 'ticket' && drawerView.id === r.ticket ? null : h('button', { onclick: () => openDrawer('ticket', r.ticket) }, 'Details'),
       live(r)
-        ? h('button', { disabled: r.state === 'stopping', onclick: () => void steer(r.ticket, 'stop') }, 'Stop')
+        ? h('button', { disabled: r.state === 'stopping', title: pilot.on ? 'Also turns autopilot off' : '', onclick: () => void steer(r.ticket, 'stop') }, 'Stop')
         : h('button', { onclick: () => ((closedRun = r.startedAt), renderRuns()) }, 'Close'),
     ),
     live(r) && r.at ? h('progress', { max: String(r.at.of), value: String(r.at.n - 1), 'aria-label': `step ${r.at.n} of ${r.at.of}` }) : null,
@@ -215,12 +222,13 @@ function renderRuns(): void {
   const r = runs.find(live) ?? runs[0];
   const shown = r && (live(r) || r.startedAt !== closedRun) ? r : undefined;
   // Redraw only what changed; for the clock alone, only while nobody is on the buttons or reading.
-  const key = JSON.stringify([shown, runError, drawerView]);
+  const note = pilot.note && !(pilot.on && live(shown)) ? pilot.note : '';
+  const key = JSON.stringify([shown, runError, drawerView, note, pilot.on]);
   const inUse = runbar.matches(':hover, :focus-within') || !!runbar.querySelector('details[open]');
   if (key === drawnRuns && (!live(shown) || inUse)) return;
   drawnRuns = key;
   const wasOpen = !!runbar.querySelector('details[open]');
-  runbar.replaceChildren(...(runError ? [h('p', { class: 'error', role: 'alert' }, `${runError.ticket}: ${runError.text}`)] : []), ...(shown ? [runPanel(shown)] : []));
+  runbar.replaceChildren(...(runError ? [h('p', { class: 'error', role: 'alert' }, `${runError.ticket ? `${runError.ticket}: ` : ''}${runError.text}`)] : []), ...(note ? [h('p', { class: 'pilotnote' }, pilot.on ? `Autopilot: ${note}` : note)] : []), ...(shown ? [runPanel(shown)] : []));
   if (wasOpen) runbar.querySelector('details')?.setAttribute('open', '');
 }
 
@@ -256,6 +264,26 @@ async function steer(ticket: string, what: 'start' | 'stop'): Promise<void> {
   renderRuns();
   render();
   watchRuns();
+}
+
+const PILOT_HELP = 'Plans your new tickets and builds the plans you approved, one ticket at a time, while make ui runs. You still approve every plan and merge every PR.';
+function renderPilot(): void {
+  pilotSwitch.textContent = `Autopilot: ${pilot.on ? 'on' : 'off'}`;
+  pilotSwitch.setAttribute('aria-checked', String(pilot.on));
+  pilotSwitch.title = pilot.on && runs.some(live) ? `${PILOT_HELP} Turning it off lets the current step finish.` : PILOT_HELP;
+}
+
+async function switchPilot(): Promise<void> {
+  runError = null;
+  try {
+    pilot = await api<Pilot>('/api/autopilot', { on: !pilot.on });
+    // It decides once the board is copied again, a few seconds from now.
+    if (pilot.on) for (const s of [3, 6]) setTimeout(() => void load(), s * 1000);
+  } catch (e) {
+    runError = { ticket: '', text: (e as Error).message };
+  }
+  renderPilot();
+  renderRuns();
 }
 
 let watching: number | undefined;
@@ -732,8 +760,9 @@ function render(): void {
 
 async function load(): Promise<void> {
   try {
-    [state, chats, runs] = await Promise.all([api<State>('/api/state'), api<Thread[]>('/api/chats'), api<Run[]>('/api/runs')]);
+    [state, chats, runs, pilot] = await Promise.all([api<State>('/api/state'), api<Thread[]>('/api/chats'), api<Run[]>('/api/runs'), api<Pilot>('/api/autopilot')]);
     render();
+    renderPilot();
     renderRuns();
     watchRuns();
   } catch (e) {
@@ -745,6 +774,7 @@ async function load(): Promise<void> {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drawerView && !busy) closeDrawer();
 });
+pilotSwitch.addEventListener('click', () => void switchPilot());
 document.getElementById('settings')!.addEventListener('click', () => void openSettings());
 void load();
 setInterval(() => void load(), 10_000);

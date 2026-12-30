@@ -40,10 +40,10 @@ export interface RunDeps {
   /** Takes the factory's lock label off a ticket whose run was cut short. */
   release: (ticket: string) => Promise<void>;
   /** Called when a run ended, so the board is copied again at once. */
-  ended: () => void;
+  ended: (run: RunView) => void;
 }
 
-export function realRunDeps(factory: string, ended: () => void = () => {}): RunDeps {
+export function realRunDeps(factory: string, ended: RunDeps['ended'] = () => {}): RunDeps {
   return {
     command: (ticket) => ({ cmd: process.execPath, args: [path.join(factory, 'scripts', 'factory', 'workflow.ts'), ticket, '--report'] }),
     release: async (ticket) => {
@@ -54,7 +54,7 @@ export function realRunDeps(factory: string, ended: () => void = () => {}): RunD
   };
 }
 
-const live = (r: RunView): boolean => r.state === 'running' || r.state === 'stopping';
+export const isLive = (r: RunView): boolean => r.state === 'running' || r.state === 'stopping';
 
 export class RunService {
   /** The last run of each ticket since the UI started. */
@@ -82,7 +82,7 @@ export class RunService {
     } catch (e) {
       throw new ChatError(400, (e as Error).message);
     }
-    const busy = this.list().find(live);
+    const busy = this.list().find(isLive);
     if (busy) throw new ChatError(409, `${busy.ticket} is running: one ticket at a time. Wait for it, or stop it`);
     if (runningTickets(this.factory).has(ticket)) throw new ChatError(409, `${ticket} is already being worked on, in a terminal`);
 
@@ -105,7 +105,7 @@ export class RunService {
 
   stop(wanted: string): RunView {
     const run = this.runs.get(wanted.toUpperCase());
-    if (!run || !live(run)) throw new ChatError(409, `${wanted.toUpperCase()} is not running from this page. If it runs in a terminal, press Ctrl-C there`);
+    if (!run || !isLive(run)) throw new ChatError(409, `${wanted.toUpperCase()} is not running from this page. If it runs in a terminal, press Ctrl-C there`);
     if (run.state === 'running') {
       run.state = 'stopping';
       this.kill('SIGTERM');
@@ -117,7 +117,7 @@ export class RunService {
 
   /** For when the UI itself ends. Returns the ticket that was cut short, if any. */
   close(): string | undefined {
-    const run = this.list().find(live);
+    const run = this.list().find(isLive);
     if (run) this.kill('SIGTERM');
     return run?.ticket;
   }
@@ -175,6 +175,6 @@ export class RunService {
     run.now = null;
     run.endedAt = new Date().toISOString();
     this.child = undefined;
-    this.deps.ended();
+    this.deps.ended(run);
   }
 }

@@ -101,6 +101,9 @@
   button.linkish { color: var(--main); padding: 0; }
 
   /* Runs */
+  #autopilot[aria-checked="true"] { color: var(--main); border-color: var(--main); }
+  .pilotnote { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  .pilotnote:last-child { margin-bottom: 0; }
   #runbar { padding: 0 24px; max-width: 1500px; margin: 0 auto; }
   #runbar:not(:empty) { padding-top: 16px; }
   .run { padding: 10px 14px; }
@@ -159,6 +162,7 @@
   <span id="project" class="project"></span>
   <span class="usage" id="usage"></span>
   <span class="updated" id="updated"></span>
+  <button id="autopilot" class="ghost" role="switch" aria-checked="false">Autopilot: off</button>
   <button id="settings" class="ghost">Settings</button>
 </header>
 <section id="runbar" aria-label="Current run" aria-live="polite"></section>

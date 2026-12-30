@@ -1,6 +1,6 @@
 # Factory TODO
 
-Phase 1 is built and waits for its end-to-end check on a laptop. Phases 2–4 below are **not built yet**; they follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
+Phase 1 is built and waits for its end-to-end check on a laptop. Phase 2 has started; the rest of Phases 2–4 below is **not built yet**; they follow `SPEC.md` section 20. Search the repo for `TODO(Phase` to find the stubs.
 
 ## Phase 1: a factory per project (built; to verify on a laptop)
 Built: one factory per project (docs/adr/0010): `make init` (tracker, board, every repo with gh checks, clones into `workspace/`), settings in the Factory UI (docs/adr/0016), starting a ticket's next step there and its list of related tickets (docs/adr/0018), `make add-repo`, `make factory-update` (template updates as a reviewed PR), the questions chat in the Factory UI with one summary posted on the ticket (docs/adr/0011), the workflow as a program with checkpoints (`make pick`, docs/adr/0013), Linear and Jira through their APIs, the SQLite store and board sync (0014), agents advisor / coder / reviewer / scout / compliance, `make scan` (repo profiles as a PR on the factory), ticket worktrees in the linked repos with one PR per repo, profile checks before every PR, `make graph` (graphify across a project's repos, kept current, with calls between repos and context packs: 0015), vendored official skills (`vendor.lock.json`, `make skills-update`) plus our Hasura, migration and compliance skills, `make security`, the Factory UI (`make ui`), `make connect`, `make doctor`, budgets + circuit breaker, devcontainer.
@@ -23,11 +23,11 @@ Built: one factory per project (docs/adr/0010): `make init` (tracker, board, eve
 Dropped from Phase 1: packaging the factory as a Claude Code plugin. Sessions start in the factory (`make claude`), whose `workspace/` holds the worktrees, so the agents, skills and hooks already load from it.
 
 ## Phase 2: hands-off
-First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`).
+Built: autopilot, a switch in the Factory UI that plans new tickets and builds approved plans (docs/adr/0019). To verify: an evening with it on, on a real board.
 
 | Item | Stub / place |
 |---|---|
-| Dispatcher for the factory: a loop around `make pick` in the devcontainer, up to `max_concurrency` tickets; start at login (launchd / systemd) | `scripts/factory/dispatcher/README.md`, `make factory-start` / `factory-stop` |
+| Autopilot also works on changes requested in a PR | `tools/factory-ui/server/autopilot.ts`; the sync has to copy the review decision |
 | GitHub App limited to the linked repos | SETUP.md |
 | `qa` agent: acceptance tests green in each repo's CI, evidence in the PR | add `.claude/agents/qa.md` |
 | `performance` and `docs` agents; diff-based review routing | add `.claude/agents/*.md`; `scripts/factory/workflow.ts` |
@@ -37,9 +37,9 @@ First: decide the dispatcher's runtime (`docs/adr/0009-dispatcher-runtime.md`).
 ## Phase 3: scale
 | Item | Stub / place |
 |---|---|
-| Parallel tickets without collisions (`dispatcher.max_concurrency`) | dispatcher |
+| Parallel tickets without collisions | `tools/factory-ui/server/runs.ts`, `autopilot.ts` |
 | Mutation tests and a coverage threshold on changed code, through each repo's profile | `make mutation` |
-| Nightly regression: the repos' full suites in their own CI; failures become tickets | dispatcher |
+| Nightly regression: the repos' full suites in their own CI; failures become tickets | autopilot |
 | Metrics + weekly report | `scripts/metrics/README.md` (already recorded: the `runs` table) |
 | More skill packs | `.claude/skills/` |
 

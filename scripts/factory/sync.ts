@@ -10,6 +10,7 @@ import { prStatus } from './github.ts';
 import type { Exec } from './graph.ts';
 import { watchExec, withProgress } from './progress.ts';
 import { openStore, transaction } from './store.ts';
+import type { Queued } from './queue.ts';
 import type { TrackerAdapter } from './tracker/adapter.ts';
 import { openTracker } from './tracker/index.ts';
 import { realExec } from './workspace.ts';
@@ -40,6 +41,12 @@ export async function sync(factory: string, tracker: TrackerAdapter, exec: Exec,
   }
   if (problems.length) throw new Error(problems[0]);
   return { tickets: tickets.length, prs: open.length };
+}
+
+/** Your tickets as last copied, in the board's order. */
+export function readBoard(factory: string): Queued[] {
+  const rows = openStore(factory).prepare('SELECT id, status, scope, labels FROM tickets ORDER BY rowid').all() as unknown as { id: string; status: Queued['status'] | null; scope: Queued['scope']; labels: string }[];
+  return rows.map((r) => ({ id: r.id, status: r.status ?? undefined, scope: r.scope, labels: JSON.parse(r.labels) as string[] }));
 }
 
 /** The outcome of the last sync, so the UI can say when its copy is old. */

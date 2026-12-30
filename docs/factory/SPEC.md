@@ -134,7 +134,7 @@ settings:                       # merged over factory.config.yaml; only what dif
 
 ### 5.1 Several projects
 
-One factory serves one project. For five projects, make five factories from the template: each is its own folder with its own board connection, repos, workspace, graph, profiles, state and Claude Code memory (memory is per folder), so context never mixes by construction. Improvements to the template reach each of them through `make factory-update`. In Phase 2 each factory runs its own dispatcher.
+One factory serves one project. For five projects, make five factories from the template: each is its own folder with its own board connection, repos, workspace, graph, profiles, state and Claude Code memory (memory is per folder), so context never mixes by construction. Improvements to the template reach each of them through `make factory-update`. Each factory has its own autopilot (docs/adr/0019).
 
 ---
 
@@ -221,7 +221,7 @@ Each agent is one Markdown file with frontmatter (`name`, `description`, `tools`
 | # | Step | Who | Status after |
 |---|---|---|---|
 | 1 | Ticket assigned to a developer | You | `Todo` |
-| 2 | `make pick` (Phase 1) or the dispatcher (Phase 2) takes the ticket. The advisor reads the whole ticket (comments, parent, sub-tickets, links) with the code it touches, and asks, plans or splits | factory, advisor | — |
+| 2 | You (`make pick`, or the button in the Factory UI) or autopilot (docs/adr/0019) take the ticket. The advisor reads the whole ticket (comments, parent, sub-tickets, links) with the code it touches, and asks, plans or splits | factory, advisor | — |
 | 3 | Questions, including compliance questions (e.g. "is this field personal data?"): one short note on the ticket lists them; the chat opens in the Factory UI | advisor | `Needs input` |
 | 4 | Answer in the Factory UI chat with the advisor; *Resolve* posts one summary (answers, decisions, assumptions, follow-ups) you confirmed on the ticket (docs/adr/0011) | You | — |
 | 5 | Plan per repo, acceptance criteria if the author wrote none (marked as drafted), test cases from them, compliance impact, merge order for multi-repo tickets; written into the ticket description | advisor | `Plan review` |
@@ -317,10 +317,11 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 | **Questions chat** (docs/adr/0011) | The advisor's questions; a chat with the advisor about them; *Resolve…*: the advisor drafts a summary, you edit it and post it as one comment on the ticket | chats; each message is an advisor run |
 | **Factory floor** | The stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets, a ticket for its steps, repos, PRs with their CI, budget, timeline and compliance evidence | board and PR mirror, events, budgets, `.factory/evidence/` |
 | **Your tickets** (docs/adr/0018) | Your open tickets as a tree: sub-tickets under their parent, blockers first, and what blocks what. A button takes a ticket through its next step, the same run as `make pick T=<ID>`; where a person is next, it says what to do | board mirror with parents and links, events |
+| **Autopilot** (docs/adr/0019) | A switch: plans new tickets and builds approved plans by itself, one at a time; says what it is doing or waiting for | the board mirror after each sync |
 | **The current run** | Its step, what the agent is doing, for how long, warnings, how it ended; *Stop* | the run's own reports |
 | **Usage** | Runs, tokens in and out, cost, how often checks passed first time; tokens per step | runs |
 
-The questions chat, starting and stopping a ticket's run, and the settings (docs/adr/0016) are the UI's only writes. Approving plans happens in the tracker and merging on GitHub: a run stops at both. One run at a time, and it ends with the UI. The server accepts a POST only on the chat, run and settings routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
+The questions chat, starting and stopping a ticket's run (by hand or by autopilot), and the settings (docs/adr/0016) are the UI's only writes. Approving plans happens in the tracker and merging on GitHub: a run stops at both. One run at a time, and it ends with the UI. The server accepts a POST only on the chat, run and settings routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
 
 ---
 
@@ -360,7 +361,7 @@ git:
   branches: { feature: feature/, bugfix: bugfix/, hotfix: hotfix/, chore: chore/ }
   ticket_types: { bug: bugfix, hotfix: hotfix, incident: hotfix, chore: chore, maintenance: chore }   # shortened
 ui: { port: 4300, stale_after_days: 3, sync_seconds: 60 }
-dispatcher: { poll_seconds: 120, max_concurrency: 2 }     # Phase 2
+autopilot: { max_waiting: 3 }     # plans no more while this many tickets wait for you
 models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
           compliance: opus, qa: sonnet, performance: sonnet, docs: sonnet, release: sonnet }
 ```
@@ -389,7 +390,6 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 | `skills-update [S=<skill>]` | Show upstream changes of the vendored skills |
 | `ui` | Factory UI on localhost: what needs you, your tickets and their next step, the questions chat, the floor |
 | `test` | The factory's own tests: hooks, scripts, adapters, UI |
-| `factory-start` / `factory-stop` | Dispatcher (Phase 2) |
 | `release` / `deploy-*` / `rollback` | Phase 4 |
 
 ---
@@ -416,7 +416,7 @@ A factory per project with `make init` (Linear **or Jira**, every GitHub repo), 
 **Done when:** with two linked repos on different setups, both profiles are approved, and on **both Linear and Jira** one real ticket that touches both goes Todo → Needs input (answered in the UI chat, summary on the ticket) → Plan review → Ready for dev → two linked PRs with compliance evidence → merged, tests written first, checks enforced, every step visible in the UI, and no factory file committed into either repo.
 
 ### Phase 2: hands-off
-Dispatcher (launchd/systemd) per factory (runs `make pick` in a loop), GitHub App, qa / performance / docs agents, SAST, `e2e`, learning loop, UI live updates.
+Autopilot in the Factory UI (**built**: plans new tickets and builds approved plans, docs/adr/0019), requested changes picked up by itself, GitHub App, qa / performance / docs agents, SAST, `e2e`, learning loop, UI live updates.
 **Done when:** you only touch the tracker and GitHub for a full ticket, and QA evidence appears in the PR.
 
 ### Phase 3: scale
@@ -456,5 +456,5 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 | Open | Default |
 |---|---|
 | Compliance agent model | opus (evidence quality); revisit after cost data |
-| Dispatcher on a timer or by hand | Timer (Phase 2) |
+| Picking up tickets by itself | Autopilot, a switch in the Factory UI; off at every start (docs/adr/0009, 0019) |
 | Hosting and release cadence | Needed for Phase 4 |

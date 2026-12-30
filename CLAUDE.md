@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Rules every agent in this repo follows. This repo is a **software factory**: tickets in the tracker become reviewed, tested PRs through the agents in `.claude/agents/`. It is a pure Claude Code setup: it runs no services and holds no product code. One project (a tracker board plus its GitHub repos) is linked to it. Full design: `docs/factory/SPEC.md`. Current phase: **Phase 1** (Linear or Jira, `make pick` run by hand; built, the first real end-to-end ticket is still to run).
+Rules every agent in this repo follows. This repo is a **software factory**: tickets in the tracker become reviewed, tested PRs through the agents in `.claude/agents/`. It is a pure Claude Code setup: it runs no services and holds no product code. One project (a tracker board plus its GitHub repos) is linked to it. Full design: `docs/factory/SPEC.md`. Current phase: **Phase 2** (hands-off; autopilot is built). Phase 1 is built too; its first real end-to-end ticket is still to finish.
 
 ## Non-negotiable
 1. **Done = the repo's checks pass and every acceptance criterion has a test.** The checks are each repo's approved profile `check` commands (`make check T=<ID>`; `make pick` runs them before a PR); a repo without an approved profile is checked by its CI alone, and nobody claims more; tests that need services must pass in the repo's CI on the PR. In the factory itself the check is `make check`, which the Stop hook runs and won't let you finish while it fails.
@@ -67,7 +67,7 @@ Edit only the factory's files and ticket worktrees; the clones in `workspace/<re
 | `make scan` / `make graph` | propose repo profiles / update the code graph; both off for now (docs/adr/0017) |
 | `make security T=<ID>` | secret scan, new vulnerable dependencies, licenses; evidence in `.factory/evidence/<ID>/` |
 | `make doctor` | check the laptop and the project are set up |
-| `make ui` | the Factory UI (localhost): what needs you, your tickets with a button for the next step (the same as `make pick T=<ID>`; for humans), the questions chat |
+| `make ui` | the Factory UI (localhost): what needs you, your tickets with a button for the next step (the same as `make pick T=<ID>`; for humans), autopilot (starts those steps by itself, docs/adr/0019), the questions chat |
 | `make factory-update` | merge the template's changes on a new branch, for a reviewed PR |
 | `make budget T=<ID>` | the ticket's fix rounds, tokens and circuit breaker |
 

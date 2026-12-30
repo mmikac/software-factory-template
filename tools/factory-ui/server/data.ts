@@ -122,12 +122,14 @@ function place(step: Step | null, board: FactoryStatus | null, f: { running: boo
   const stage = STAGES.find((s) => step && s.steps.includes(step))?.id ?? null;
   if (f.running) return { stage: stage ?? 'intake', state: 'working' };
   if (step === 'merged' || board === 'done' || board === 'released') return { stage: 'shipped', state: 'done' };
-  if (f.blocked || step === 'blocked') return { stage, state: 'blocked' };
+  // Moving a blocked ticket back is how a person lets it go on.
+  const letGo = board === 'todo' || board === 'ready_for_dev';
+  if (f.blocked || (step === 'blocked' && !letGo)) return { stage, state: 'blocked' };
   if (board === 'todo') return { stage: 'intake', state: step === 'error' ? 'failed' : 'queued' };
   if (!step) return { stage: null, state: 'idle' };
   if (step === 'error') return { stage, state: 'failed' };
   if (step === 'needs-input' && f.answered) return { stage: 'planning', state: 'queued' };
-  if (board === 'ready_for_dev' && WAITING.includes(step)) return { stage: 'build', state: 'queued' };
+  if (board === 'ready_for_dev' && (WAITING.includes(step) || step === 'blocked')) return { stage: 'build', state: 'queued' };
   if (WAITING.includes(step)) return { stage, state: 'waiting' };
   return { stage, state: 'stopped' };
 }

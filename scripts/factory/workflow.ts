@@ -31,6 +31,7 @@ import { readProfile } from './profile.ts';
 import { createProgress, reportTo, silent, watchExec, watchShell, withProgress, type Progress } from './progress.ts';
 import { checkTicket, readProject, type Project } from './project.ts';
 import * as prompt from './prompts.ts';
+import { mayCode, queue } from './queue.ts';
 import { saveEvidence, securityCheck, toMarkdown } from './security.ts';
 import { clearCheckpoints, getCheckpoint, lock, openStore, setCheckpoint, unlock } from './store.ts';
 import type { FactoryStatus, Ticket, TicketDetail, TrackerAdapter } from './tracker/adapter.ts';
@@ -120,13 +121,7 @@ export class Workflow {
 
   /** The tickets the factory can move on its own: started work first, then by priority. */
   candidates(tickets: Ticket[]): Ticket[] {
-    const free = tickets.filter((t) => !t.labels.includes(this.setting('lock_label', 'claude-working')) && !t.labels.includes(this.setting('blocked_label', 'claude-blocked')));
-    return [
-      ...free.filter((t) => t.status === 'ready_for_dev' && this.mayCode(t)),
-      ...free.filter((t) => t.status === 'needs_input' && readThread(this.factory, t.id)?.status === 'resolved'),
-      ...free.filter((t) => t.status === 'todo' && t.scope === 'active'),
-      ...free.filter((t) => t.status === 'todo' && t.scope !== 'active'),
-    ];
+    return queue(this.factory, this.config, tickets);
   }
 
   /** The next ticket. People use Ready for dev for their own work too, so there it must have a plan. */
@@ -147,10 +142,6 @@ export class Workflow {
     const shown = tickets.slice(0, 10).map((t) => `${t.id} (${t.statusName})`).join(', ');
     const unknown = tickets.some((t) => !t.status);
     return `none of the ${tickets.length} open tickets ${which} can move now: ${shown}${tickets.length > 10 ? ', ...' : ''}. New work starts in ${this.status('todo')}, approved plans in ${this.status('ready_for_dev')}${unknown ? `. ${STATUS_HINT}` : ''}`;
-  }
-
-  private mayCode(t: Ticket): boolean {
-    return t.scope === 'active' || !this.setting('scope.code_only_in_active_sprint', true);
   }
 
   async pick(wanted?: string): Promise<Outcome> {
@@ -287,7 +278,7 @@ export class Workflow {
   // ---- Build it ----------------------------------------------------------------------------
 
   private async execute(t: TicketDetail, feedback?: prompt.Problem): Promise<Outcome> {
-    if (!this.mayCode(t)) throw new Stop(`${t.id} is not in the active sprint/cycle, and this factory only codes tickets that are (scope.code_only_in_active_sprint)`);
+    if (!mayCode(this.config, t)) throw new Stop(`${t.id} is not in the active sprint/cycle, and this factory only codes tickets that are (scope.code_only_in_active_sprint)`);
     const plan = prompt.readPlan(t.description, this.project.repos);
     if (plan.destructive && !t.comments.some((c) => !c.body.includes(SIGNATURE) && c.body.replace(/[`*]/g, '').trim().toLowerCase() === this.approval(plan))) {
       await this.d.tracker.setStatus(t.id, 'plan_review');

@@ -107,6 +107,16 @@ export const SETTINGS: readonly Setting[] = [
     path: ['settings', 'scope', 'code_only_in_active_sprint'],
     kind: 'boolean',
   },
+  {
+    id: 'autopilotMaxWaiting',
+    group: 'Workflow',
+    label: 'Autopilot: tickets waiting for you',
+    help: 'With this many plans to approve or questions to answer, autopilot plans no more tickets. It still builds approved plans.',
+    path: ['settings', 'autopilot', 'max_waiting'],
+    kind: 'number',
+    min: 1,
+    max: 50,
+  },
   ...BRANCHES,
   {
     id: 'maxTokensPerTicket',

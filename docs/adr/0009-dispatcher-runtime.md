@@ -1,6 +1,6 @@
 # 0009. Runtime for the Phase 2 dispatcher
 
-- Status: **Proposed: decision needed from the project owner before Phase 2 starts**
+- Status: Accepted on 2026-12-30: plain TypeScript, as part of the Factory UI (0019)
 - Date: 2026-12-21
 - Deciders: project owner
 
@@ -15,10 +15,9 @@ Since this was proposed, 0013 and 0014 built most of what it needs: the workflow
 - **Rust or Go.** For: single binary, low resource use. Against: a second language in the hub, slower iteration, separate test tooling; no need for the performance.
 
 ## Recommendation
-Revised on 2026-12-23: with so little left to build, extending plain TypeScript (0003) now looks like the smaller design; NestJS pays off once there are more services than one loop. To be decided by the owner before Phase 2.
+Revised on 2026-12-23 and accepted: with so little left to build, extending plain TypeScript (0003) is the smaller design; NestJS pays off once there are more services than one loop.
 
 The original recommendation: NestJS for the dispatcher and the UI's backend adapters, in its own package under `tools/`; hooks and CLI tools stay plain TypeScript (0003).
 
-## Consequences (if accepted)
-- A second package with its own dependencies, lockfile entries and CI job.
-- The UI server moves behind the NestJS app or stays a thin read-only proxy; decided with the Phase 2 design.
+## Consequences
+- No second package and no new dependencies: the loop lives in the UI server. See 0019.

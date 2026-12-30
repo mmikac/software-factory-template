@@ -43,6 +43,7 @@ test('readSettings gives every setting its value and the template default', () =
       ['storage', 'hetzner', true],
       ['label', '', true],
       ['codeOnlyInActiveSprint', true, true],
+      ['autopilotMaxWaiting', 3, true],
       ['branchFeature', 'feature/', true],
       ['branchBugfix', 'bugfix/', true],
       ['branchHotfix', 'hotfix/', true],

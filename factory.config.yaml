@@ -48,9 +48,8 @@ statuses:
   done: Done
   released: Released
 
-dispatcher:                # (Phase 2)
-  poll_seconds: 120
-  max_concurrency: 2       # tickets in parallel
+autopilot:                 # the switch in the Factory UI (docs/adr/0019); always off when make ui starts
+  max_waiting: 3           # with this many tickets waiting for you, it plans no more
 
 # Enforced by scripts/factory/budget.ts around every agent run.
 budgets:

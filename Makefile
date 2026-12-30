@@ -13,7 +13,7 @@ DEPS := node_modules/.factory-installed
 
 .PHONY: help init reset init-clone add-repo project install lint typecheck test check \
   wt wt-clean claude pick skills-update budget budget-reset factory-update \
-  scan graph sync security ui ui-build connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
+  scan graph sync security ui ui-build connect doctor mutation release deploy-staging deploy-prod rollback
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -138,10 +138,6 @@ define todo
 	@echo "TODO($(1)): '$@' is not built yet. See docs/factory/SPEC.md sections 18 and 20."; exit 1
 endef
 
-factory-start: ## [Phase 2] Start the dispatcher
-	$(call todo,Phase 2)
-factory-stop: ## [Phase 2] Stop the dispatcher
-	$(call todo,Phase 2)
 mutation: ## [Phase 3] Mutation tests on changed files
 	$(call todo,Phase 3)
 release: ## [Phase 4] Changelog, version tag, GitHub release

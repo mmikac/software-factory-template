@@ -124,6 +124,12 @@ export function runningTickets(factory: string, isAlive = alive): Set<string> {
   return new Set(rows.filter((r) => isAlive(r.pid)).map((r) => r.ticket));
 }
 
+/** The tickets whose run ended here without letting go: the lock label they still have is this factory's. */
+export function staleLocks(factory: string, isAlive = alive): Set<string> {
+  const rows = openStore(factory).prepare('SELECT ticket, pid FROM locks').all() as { ticket: string; pid: number }[];
+  return new Set(rows.filter((r) => !isAlive(r.pid)).map((r) => r.ticket));
+}
+
 export function unlock(factory: string, ticket: string): void {
   openStore(factory).prepare('DELETE FROM locks WHERE ticket = ?').run(ticket);
 }

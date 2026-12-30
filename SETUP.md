@@ -119,7 +119,8 @@ When the advisor needs answers before it can plan, `make pick` posts one short n
 - `make doctor`: checks Node, git, `claude`, `gh` and its login, graphify, the tracker key, the board and its statuses, the graph, and each repo (reachable, cloned, profile approved). Run it after setup and whenever something looks off.
 - `make connect NAME=sentry URL=https://…`: adds another tool's hosted MCP server (HTTPS only, no keys in the URL); sign in with `/mcp`.
 - `make security T=SHOP-12`: secret scan of the ticket's diff (plus gitleaks if installed), new high or critical advisories against the base branch's lockfile, and licenses of added dependencies. `make pick` runs it on every change; evidence goes to `.factory/evidence/<ID>/`.
-- `make ui`: the Factory UI on `http://localhost:<ui port>`: what needs you, your tickets, the questions chat, the floor, tokens per step. The button next to a ticket takes it through its next step, the same as `make pick T=<ID>`, one ticket at a time. *Stop* ends it, and so does Ctrl-C on `make ui`; starting it again continues. Sub-tickets are listed under their parent, with what blocks what (docs/adr/0018). While it runs it copies the state of the board and the PRs every minute (`ui.sync_seconds`); `make sync` does it once.
+- `make ui`: the Factory UI on `http://localhost:<ui port>`: what needs you, your tickets, the questions chat, the floor, tokens per step. The button next to a ticket takes it through its next step, the same as `make pick T=<ID>`, one ticket at a time. *Stop* ends it, and so does Ctrl-C on `make ui`; starting it again continues. Sub-tickets are listed under their parent, with what blocks what (docs/adr/0018).
+- **Autopilot** (the switch at the top right of the Factory UI): plans the tickets in `Todo` and builds the plans you moved to `Ready for dev`, one at a time, while `make ui` runs. It stops planning while 3 tickets wait for you (*Settings*), and turns itself off when you press *Stop* or two runs in a row fail. Keep tickets you do yourself out of `Todo`. It is off each time you start `make ui`, and pauses while the laptop sleeps (docs/adr/0019). While it runs it copies the state of the board and the PRs every minute (`ui.sync_seconds`); `make sync` does it once.
 - `make skills-update [S=valkey]`: shows what changed upstream in the vendored skills; apply it as a reviewed PR.
 
 ### 2.6 Template updates: `make factory-update`
@@ -226,7 +227,7 @@ The guard hook (`.claude/hooks/guard.ts`) blocks pushes to `main` and force-push
 - **No Docker inside**, and nothing needs it: the factory runs no services.
 - The factory (with its `workspace/` of clones and ticket worktrees) is mounted at its host path, so git worktree paths are the same inside and outside.
 
-Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (`make pick`, Phase 2 dispatcher) should run inside it.
+Open with VS Code *Reopen in Container* or `devcontainer up --workspace-folder .`. Unattended runs (`make pick`, autopilot) should run inside it.
 
 ## 7. How the safeguards fit together
 | Safeguard | Where |
