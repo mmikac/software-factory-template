@@ -1,0 +1,18 @@
+# Weekly update PRs for the pinned GitHub Actions and the hub's few dev dependencies.
+# Vendored skills are updated separately (make skills-update), as reviewed PRs.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-dependencies:
+        dependency-type: development
