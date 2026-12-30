@@ -1,15 +1,20 @@
 // Linear through its GraphQL API. Queries checked against Linear's published schema
 // (github.com/linear/linear, packages/sdk/src/schema.graphql).
 
-import { replacePlan, statusOf, STATUSES, type BoardConfig, type FactoryStatus, type PlanSections, type RelatedTicket, type SubTicket, type Ticket, type TicketDetail, type TrackerAdapter } from './adapter.ts';
+import { replacePlan, statusOf, STATUSES, type BoardConfig, type FactoryStatus, type PlanSections, type RelatedTicket, type SubTicket, type Ticket, type TicketDetail, type TicketLink, type TrackerAdapter } from './adapter.ts';
 import { callJson, TrackerError, type HttpOptions } from './http.ts';
 
 const URL = 'https://api.linear.app/graphql';
 
-const TICKET = `id identifier title url createdAt updatedAt priority
-  state { name type } labels(first: 50) { nodes { id name } } cycle { id }`;
-
-const RELATED = 'identifier title description state { name }';
+// Linear limits a query by its size: page lengths multiplied together. The list runs every
+// minute, so its pages are short and it leaves the descriptions out.
+const ticket = (labels: number): string => `id identifier title url createdAt updatedAt priority
+  state { name type } labels(first: ${labels}) { nodes { id name } } cycle { id }`;
+const links = (n: number, more = ''): string => {
+  const other = `identifier title url state { name type } ${more}`;
+  return `parent { ${other} } children(first: ${n}) { nodes { ${other} } }
+      relations(first: ${n}) { nodes { type relatedIssue { ${other} } } } inverseRelations(first: ${n}) { nodes { type issue { ${other} } } }`;
+};
 
 /** Every document the adapter sends; the test pins them, so a change is deliberate. */
 export const DOCUMENTS = {
@@ -22,12 +27,11 @@ export const DOCUMENTS = {
     issueLabels(filter: { name: { eqIgnoreCase: $name } }, first: 20) { nodes { id name team { key } } }
   }`,
   list: `query List($filter: IssueFilter!, $after: String) {
-    issues(first: 50, after: $after, orderBy: createdAt, filter: $filter) { nodes { ${TICKET} } pageInfo { hasNextPage endCursor } }
+    issues(first: 25, after: $after, orderBy: createdAt, filter: $filter) { nodes { ${ticket(20)} ${links(10)} } pageInfo { hasNextPage endCursor } }
   }`,
   get: `query Get($id: String!, $after: String) {
-    issue(id: $id) { ${TICKET} description assignee { isMe }
-      parent { ${RELATED} } children(first: 20) { nodes { ${RELATED} } }
-      relations(first: 20) { nodes { type relatedIssue { ${RELATED} } } } inverseRelations(first: 20) { nodes { type issue { ${RELATED} } } }
+    issue(id: $id) { ${ticket(50)} description assignee { isMe }
+      ${links(20, 'description')}
       comments(first: 100, after: $after) { nodes { body createdAt user { name } botActor { name } } pageInfo { hasNextPage endCursor } }
     }
   }`,
@@ -50,8 +54,9 @@ interface Label {
 interface Related {
   identifier: string;
   title: string;
+  url: string;
   description?: string | null;
-  state: { name: string };
+  state: { name: string; type: string };
 }
 interface Issue {
   id: string;
@@ -82,15 +87,16 @@ interface GraphQLErrors {
   errors?: { message: string; extensions?: { code?: string; userPresentableMessage?: string } }[];
 }
 
-function related(i: Issue): RelatedTicket[] {
-  const as = (relation: string) => (r: Related): RelatedTicket => ({ id: r.identifier, relation, title: r.title, statusName: r.state.name, description: r.description ?? '' });
+/** Every ticket this one is linked to, parent first. */
+function linked(i: Issue): { kind: TicketLink['kind']; label: string; to: Related }[] {
   return [
-    ...(i.parent ? [as('parent')(i.parent)] : []),
-    ...(i.children?.nodes ?? []).map(as('sub-ticket')),
-    ...(i.relations?.nodes ?? []).map((r) => as(r.type)(r.relatedIssue)),
-    ...(i.inverseRelations?.nodes ?? []).map((r) => as(`${r.type} (from the other ticket)`)(r.issue)),
+    ...(i.parent ? [{ kind: 'parent' as const, label: 'parent', to: i.parent }] : []),
+    ...(i.children?.nodes ?? []).map((to) => ({ kind: 'child' as const, label: 'sub-ticket', to })),
+    ...(i.relations?.nodes ?? []).map((r) => ({ kind: r.type === 'blocks' ? ('blocks' as const) : ('related' as const), label: r.type, to: r.relatedIssue })),
+    ...(i.inverseRelations?.nodes ?? []).map((r) => (r.type === 'blocks' ? { kind: 'blocked_by' as const, label: 'is blocked by', to: r.issue } : { kind: 'related' as const, label: `${r.type} (from the other ticket)`, to: r.issue })),
   ];
 }
+const related = (i: Issue): RelatedTicket[] => linked(i).map(({ label, to }) => ({ id: to.identifier, relation: label, title: to.title, statusName: to.state.name, description: to.description ?? '' }));
 
 export class LinearAdapter implements TrackerAdapter {
   private readonly key: string;
@@ -145,6 +151,7 @@ export class LinearAdapter implements TrackerAdapter {
       statusName: i.state.name,
       labels: i.labels.nodes.map((l) => l.name),
       scope: !i.cycle ? 'backlog' : i.cycle.id === activeCycle ? 'active' : 'other',
+      links: linked(i).map(({ kind, label, to }) => ({ kind, label, id: to.identifier, title: to.title, url: to.url, statusName: to.state.name, done: ['completed', 'canceled'].includes(to.state.type) })),
       createdAt: i.createdAt,
       updatedAt: i.updatedAt,
     };

@@ -20,8 +20,8 @@ export async function sync(factory: string, tracker: TrackerAdapter, exec: Exec,
   const tickets = await tracker.listTickets();
   transaction(db, () => {
     db.exec('DELETE FROM tickets');
-    const add = db.prepare('INSERT INTO tickets (id, title, url, status, status_name, scope, labels, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const t of tickets) add.run(t.id, t.title, t.url, t.status ?? null, t.statusName, t.scope, JSON.stringify(t.labels), t.updatedAt, at);
+    const add = db.prepare('INSERT INTO tickets (id, title, url, status, status_name, scope, labels, updated_at, synced_at, links) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const t of tickets) add.run(t.id, t.title, t.url, t.status ?? null, t.statusName, t.scope, JSON.stringify(t.labels), t.updatedAt, at, JSON.stringify(t.links));
   });
 
   const open = db.prepare("SELECT ticket, repo, url FROM prs WHERE state = 'open'").all() as { ticket: string; repo: string; url: string }[];

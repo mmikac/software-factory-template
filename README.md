@@ -18,7 +18,7 @@ What's in it:
 - **Context** (off for now, SETUP.md section 2.3): one code graph across all the project's repos (graphify), kept current, with the API calls between repos in it. Each agent starts from a small pack of the files that matter.
 - **Skills:** official ones from their maintainers, pinned (NestJS, PostgreSQL, Valkey, security review), plus ours for Hasura v2, migrations, S3, OpenSearch and compliance (OWASP, GDPR, SOC 2 / ISO 27001, PCI DSS, HIPAA).
 - **Safety:** a guard hook (no pushes to `main`, no force-push, no merge, no deploy, no `.env`, clones read-only), the Stop hook running each repo's approved checks, budgets with a circuit breaker, `make security`, and compliance evidence in every PR.
-- **Factory UI:** `make ui`, one local page: what needs you, the questions chat, the Factory floor with the live state of the board and PRs, and tokens per step.
+- **Factory UI:** `make ui`, one local page: what needs you, your tickets with their sub-tickets and blockers and a button for the next step, the questions chat, the Factory floor with the live state of the board and PRs, and tokens per step.
 
 ```bash
 nvm use && corepack enable

@@ -9,7 +9,8 @@
 //
 // The factory runs git, graphify and the repos' checks synchronously, which stops timers, so
 // a worker thread draws the line. It goes to stderr: stdout stays for results. Without a
-// terminal (CI, a pipe) each step is one plain line.
+// terminal (CI, a pipe) each step is one plain line. A program that watches a run (the Factory
+// UI) gets the same steps as JSON lines instead.
 
 import { writeSync } from 'node:fs';
 import path from 'node:path';
@@ -40,6 +41,39 @@ export const silent: Progress = { step: () => {}, detail: () => {}, activity: ()
 
 /** How long to wait for the worker to clear the line; it only matters when it could not start. */
 const STOP_MS = 2000;
+
+/** How a watched run ended. refused: the ticket can't move now, and nothing was done. */
+export interface RunOutcome {
+  state: 'waiting' | 'done' | 'blocked' | 'refused' | 'failed';
+  message: string;
+}
+export type Report = { progress: Message } | { outcome: RunOutcome };
+
+/** Progress for a program: one JSON line each. The run goes on if nobody reads them any more. */
+export function reportTo(fd: number): { progress: Progress; outcome: (o: RunOutcome) => void } {
+  const send = (r: Report): void => {
+    try {
+      writeSync(fd, `${JSON.stringify(r)}\n`);
+    } catch {
+      // Losing the display must not cost the work.
+    }
+  };
+  const text = (type: 'detail' | 'activity' | 'log') => (t: string) => send({ progress: { type, text: t } });
+  return {
+    progress: { step: (label, at) => send({ progress: { type: 'step', label, ...(at && { at }), columns: 0 } }), detail: text('detail'), activity: text('activity'), log: text('log'), stop: (ok = true) => send({ progress: { type: 'stop', ok } }) },
+    outcome: (outcome) => send({ outcome }),
+  };
+}
+
+/** Undefined for a line that something else printed. */
+export function parseReport(line: string): Report | undefined {
+  if (!line.startsWith('{"progress":{') && !line.startsWith('{"outcome":{')) return undefined;
+  try {
+    return JSON.parse(line) as Report;
+  } catch {
+    return undefined; // cut off: shown as plain text
+  }
+}
 
 export function createProgress(opts: { fd?: number; animate?: boolean; columns?: number } = {}): Progress {
   const fd = opts.fd ?? process.stderr.fd;

@@ -59,6 +59,7 @@ const blocked = [
   'cat .env',
   'FOO=1 sudo git push origin main',
   'make budget-reset T=ENG-1',
+  'curl -X POST -H "X-Factory-Token: abc" http://localhost:4310/api/run/ENG-1/start',
   'node scripts/factory/budget.ts reset ENG-1',
   'rm -f .factory/factory.db',
   'sqlite3 .factory/factory.db "DELETE FROM budgets"',

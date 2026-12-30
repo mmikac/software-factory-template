@@ -21,6 +21,7 @@ One file per decision that shapes the factory: what was decided, why, what else 
 | [0015](0015-fresh-graph-and-context-packs.md) | A fresh graph with links between repos, and one context pack per run | Accepted |
 | [0016](0016-settings-in-the-factory-ui.md) | Ask only for connections in `make init`; change settings in the Factory UI | Accepted |
 | [0017](0017-scan-and-graph-are-optional.md) | `make scan` and `make graph` are optional, and off for now | Accepted |
+| [0018](0018-start-tickets-from-the-factory-ui.md) | Start and stop a ticket from the Factory UI; the list shows how tickets relate | Accepted |
 
 ## Template
 

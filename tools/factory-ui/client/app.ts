@@ -22,6 +22,21 @@ interface Stage {
   active: boolean;
   failed: boolean;
 }
+interface TicketLink {
+  kind: 'parent' | 'child' | 'blocked_by' | 'blocks' | 'related';
+  label: string;
+  id: string;
+  title: string;
+  url: string;
+  statusName: string;
+  done: boolean;
+}
+interface TreeRow {
+  id: string;
+  depth: number;
+  other: TicketLink | null;
+  subs: { done: number; total: number } | null;
+}
 interface Ticket {
   id: string;
   title: string | null;
@@ -29,9 +44,11 @@ interface Ticket {
   step: string | null;
   stage: StageId | null;
   state: TicketState;
+  next: { run: string | null; hint: string };
   boardStatus: string | null;
   updatedAt: string | null;
   stale: boolean;
+  links: TicketLink[];
   repos: { name: string; branch: string | null; pr: string | null; prState: string | null; checks: string | null }[];
   budget: { tokens: number; maxTokens: number; fixRounds: number; maxFixRounds: number; blocked: boolean; reason: string | null; costUsd: number };
   events: FactoryEvent[];
@@ -43,6 +60,7 @@ interface State {
   project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: Stage[];
   tickets: Ticket[];
+  tree: TreeRow[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
   usage: { totals: { runs: number; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; firstPassRate: number | null }; byStep: { step: string; runs: number; minutes: number; tokens: number; costUsd: number }[] };
   feed: FactoryEvent[];
@@ -61,6 +79,19 @@ interface Thread {
   messages: ChatMessage[];
   summary?: string;
   resolvedAt?: string;
+}
+
+interface Run {
+  ticket: string;
+  state: 'running' | 'stopping' | 'stopped' | 'waiting' | 'done' | 'blocked' | 'refused' | 'failed';
+  startedAt: string;
+  endedAt: string | null;
+  step: string | null;
+  at: { n: number; of: number } | null;
+  now: string | null;
+  heardAt: string;
+  lines: string[];
+  message: string | null;
 }
 
 type SettingValue = boolean | number | string | string[];
@@ -110,6 +141,11 @@ const pill = (t: Ticket) => h('span', { class: `pill ${t.state}` }, STATE_LABEL[
 const TOKEN = document.querySelector<HTMLMetaElement>('meta[name="factory-token"]')?.content ?? '';
 let state: State | null = null;
 let chats: Thread[] = [];
+let runs: Run[] = [];
+/** A run the page could not start or stop, and why. */
+let runError: { ticket: string; text: string } | null = null;
+/** The ended run whose result the human closed, by its start time. */
+let closedRun = '';
 let selectedStage: StageId | null = null;
 /** What the drawer shows: a ticket's details, its chat, or the settings. */
 let drawerView: { kind: 'ticket' | 'chat'; id: string } | { kind: 'settings' } | null = null;
@@ -121,6 +157,7 @@ let settings: Settings | null = null;
 let edits = new Map<string, SettingValue>();
 let settingsNote: { error: boolean; text: string } | null = null;
 const main = document.getElementById('main')!;
+const runbar = document.getElementById('runbar')!;
 const drawer = document.getElementById('drawer')!;
 
 async function api<T>(p: string, body?: unknown): Promise<T> {
@@ -128,6 +165,119 @@ async function api<T>(p: string, body?: unknown): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`);
   return data;
+}
+
+// ---- Runs: start a ticket's next step, watch it, stop it ------------------------------
+
+const RUN_LABEL: Record<Run['state'], [string, string]> = {
+  running: ['working', 'working'],
+  stopping: ['stopping…', 'stopped'],
+  stopped: ['stopped', 'stopped'],
+  waiting: ['step finished', 'waiting'],
+  done: ['done', 'done'],
+  blocked: ['blocked', 'blocked'],
+  refused: ['nothing to do', 'stopped'],
+  failed: ['failed', 'failed'],
+};
+const live = (r: Run | undefined): boolean => r?.state === 'running' || r?.state === 'stopping';
+const clock = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const STUCK_MS = 30_000;
+
+function runPanel(r: Run): HTMLElement {
+  const [label, look] = RUN_LABEL[r.state];
+  const quiet = Date.now() - Date.parse(r.heardAt);
+  return h(
+    'div',
+    { class: 'panel run' },
+    h(
+      'div',
+      { class: 'runhead' },
+      h('span', { class: `pill ${look}` }, label),
+      h('code', {}, r.ticket),
+      h('span', { class: 'what' }, live(r) ? (r.step ?? 'starting').replace(`${r.ticket}: `, '') : r.message ?? ''),
+      live(r) ? h('span', { class: 'muted' }, r.at ? `step ${r.at.n} of ${r.at.of} · ` : '', clock(Date.now() - Date.parse(r.startedAt))) : null,
+      drawerView?.kind === 'ticket' && drawerView.id === r.ticket ? null : h('button', { onclick: () => openDrawer('ticket', r.ticket) }, 'Details'),
+      live(r)
+        ? h('button', { disabled: r.state === 'stopping', onclick: () => void steer(r.ticket, 'stop') }, 'Stop')
+        : h('button', { onclick: () => ((closedRun = r.startedAt), renderRuns()) }, 'Close'),
+    ),
+    live(r) && r.at ? h('progress', { max: String(r.at.of), value: String(r.at.n - 1), 'aria-label': `step ${r.at.n} of ${r.at.of}` }) : null,
+    live(r) && (r.now || quiet > STUCK_MS) ? h('div', { class: 'muted now' }, r.now ?? '', quiet > STUCK_MS ? ` · nothing new for ${clock(quiet)}` : '') : null,
+    r.lines.length ? h('details', { class: 'output', open: r.state === 'failed' }, h('summary', {}, `Messages (${r.lines.length})`), h('pre', { class: 'evidence' }, r.lines.join('\n'))) : null,
+  );
+}
+
+let drawnRuns = '';
+function renderRuns(): void {
+  const r = runs.find(live) ?? runs[0];
+  const shown = r && (live(r) || r.startedAt !== closedRun) ? r : undefined;
+  // Redraw only what changed; for the clock alone, only while nobody is on the buttons or reading.
+  const key = JSON.stringify([shown, runError, drawerView]);
+  const inUse = runbar.matches(':hover, :focus-within') || !!runbar.querySelector('details[open]');
+  if (key === drawnRuns && (!live(shown) || inUse)) return;
+  drawnRuns = key;
+  const wasOpen = !!runbar.querySelector('details[open]');
+  runbar.replaceChildren(...(runError ? [h('p', { class: 'error', role: 'alert' }, `${runError.ticket}: ${runError.text}`)] : []), ...(shown ? [runPanel(shown)] : []));
+  if (wasOpen) runbar.querySelector('details')?.setAttribute('open', '');
+}
+
+/** The button that takes a ticket through its next step; null when a person is next. */
+function runButton(t: Ticket): HTMLElement | null {
+  if (!t.next.run) return null;
+  const busyWith = runs.find(live)?.ticket;
+  const waits = blockers(t);
+  return h(
+    'button',
+    {
+      class: waits.length ? 'go' : 'primary go',
+      disabled: !!busyWith,
+      title: busyWith ? `One ticket at a time: ${busyWith} is running` : `${waits.length ? `Still blocked by ${waits.map((l) => l.id).join(', ')}. ` : ''}${t.next.hint}`,
+      onclick: (e) => {
+        e.stopPropagation();
+        void steer(t.id, 'start');
+      },
+      onkeydown: (e) => e.stopPropagation(),
+    },
+    t.next.run,
+  );
+}
+
+async function steer(ticket: string, what: 'start' | 'stop'): Promise<void> {
+  runError = null;
+  try {
+    const r = await api<Run>(`/api/run/${ticket}/${what}`, {});
+    runs = [r, ...runs.filter((x) => x.ticket !== r.ticket)];
+  } catch (e) {
+    runError = { ticket, text: (e as Error).message };
+  }
+  renderRuns();
+  render();
+  watchRuns();
+}
+
+let watching: number | undefined;
+/** Every second while something runs; the page itself is loaded again when its step changes. */
+function watchRuns(): void {
+  if (watching !== undefined || !runs.some(live)) return;
+  watching = setTimeout(async () => {
+    watching = undefined;
+    const before = JSON.stringify(runs.map((r) => [r.ticket, r.state, r.step]));
+    try {
+      runs = await api<Run[]>('/api/runs');
+    } catch {
+      // The UI server is gone or restarting: load() below reports that.
+    }
+    renderRuns();
+    if (JSON.stringify(runs.map((r) => [r.ticket, r.state, r.step])) !== before) {
+      await load();
+      // The board is copied again right after a run: show the ticket's new status.
+      if (!runs.some(live)) for (const s of [3, 8]) setTimeout(() => void load(), s * 1000);
+    }
+    watchRuns();
+  }, 1000);
 }
 
 // ---- Factory floor ---------------------------------------------------------------
@@ -161,31 +311,59 @@ function building(s: Stage, tickets: Ticket[]): HTMLElement {
   );
 }
 
-function ticketTable(tickets: Ticket[], empty: string): HTMLElement {
-  if (!tickets.length) return h('p', { class: 'empty' }, empty);
+/** What must be finished before this ticket, and is not. */
+const blockers = (t: Ticket): TicketLink[] => t.links.filter((l) => l.kind === 'blocked_by' && !l.done);
+
+/** Opens the ticket here if the factory has it, else on the board. */
+function ticketRef(l: TicketLink): Node {
+  if (!state?.tickets.some((t) => t.id === l.id)) return link(l.url, l.id);
+  const go = (e: Event) => {
+    e.stopPropagation();
+    openDrawer('ticket', l.id);
+  };
+  return h('button', { class: 'linkish', title: l.title, onclick: go, onkeydown: (e) => e.stopPropagation() }, l.id);
+}
+
+function dependencies(t: Ticket): HTMLElement | null {
+  const line = (cls: string, words: string, list: TicketLink[]) => (list.length ? h('span', { class: cls }, words, ...list.flatMap((l, i) => [i ? ', ' : ' ', ticketRef(l)])) : null);
+  const [before, after] = [blockers(t), t.links.filter((l) => l.kind === 'blocks' && !l.done)];
+  return before.length || after.length ? h('div', { class: 'deps' }, line('blockedby', '⛔ blocked by', before), line('muted', '→ blocks', after)) : null;
+}
+
+const indent = (depth: number) => `padding-left: ${14 + Math.min(depth, 6) * 22}px`;
+
+/** `rows` without a tree is a plain list. */
+function ticketTable(rows: TreeRow[], empty: string): HTMLElement {
+  if (!rows.length) return h('p', { class: 'empty' }, empty);
   const open = (id: string) => openDrawer('ticket', id);
+  const byId = new Map((state?.tickets ?? []).map((t) => [t.id, t]));
+  const id = (r: TreeRow, name: Node) => h('td', { class: 'id', style: indent(r.depth) }, r.depth ? h('span', { class: 'branch', 'aria-hidden': 'true' }, '└ ') : null, name);
+  const subs = (r: TreeRow) => (r.subs ? h('span', { class: 'muted' }, ` · ${r.subs.done} of ${r.subs.total} sub-tickets done`) : null);
   return h(
     'div',
     { class: 'panel' },
     h(
       'table',
       {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Ticket'), h('th', {}, 'Title'), h('th', {}, 'Step'), h('th', {}, 'State'), h('th', {}, 'Repos'), h('th', {}, 'Updated'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Ticket'), h('th', {}, 'Title'), h('th', {}, 'Status'), h('th', {}, 'State'), h('th', {}, 'Repos'), h('th', {}, 'Updated'), h('th', {}, 'Next'))),
       h(
         'tbody',
         {},
-        ...tickets.map((t) =>
-          h(
+        ...rows.map((r) => {
+          const t = byId.get(r.id);
+          if (!t) return h('tr', { class: 'other' }, id(r, link(r.other?.url, r.id)), h('td', { colspan: '3' }, r.other?.title ?? ''), h('td', { colspan: '3' }, `${r.other?.statusName ?? ''} · not in your list`));
+          return h(
             'tr',
             { class: 'row', tabindex: '0', onclick: () => open(t.id), onkeydown: (e: Event) => (e as KeyboardEvent).key === 'Enter' && open(t.id) },
-            h('td', {}, h('code', {}, t.id)),
-            h('td', {}, t.title ?? '-'),
-            h('td', {}, t.step ?? t.boardStatus ?? '-'),
+            id(r, h('code', {}, t.id)),
+            h('td', {}, t.title ?? '-', subs(r), dependencies(t)),
+            h('td', {}, (t.state === 'working' ? t.step : t.boardStatus) ?? t.step ?? '-'),
             h('td', {}, pill(t)),
             h('td', {}, t.repos.map((r) => r.name).join(', ') || '-'),
             h('td', {}, ago(t.updatedAt)),
-          ),
-        ),
+            h('td', {}, runButton(t)),
+          );
+        }),
       ),
     ),
   );
@@ -230,7 +408,7 @@ function needsYou(s: State): HTMLElement {
 
 function page(s: State): HTMLElement {
   const stage = s.stages.find((x) => x.id === selectedStage);
-  const list = stage ? s.tickets.filter((t) => t.stage === stage.id) : s.tickets.filter((t) => t.state !== 'done').slice(0, 50);
+  const list = stage ? s.tickets.filter((t) => t.stage === stage.id).map((t): TreeRow => ({ id: t.id, depth: 0, other: null, subs: null })) : s.tree;
   const needCount = chats.filter((c) => c.status === 'open').length + s.attention.waiting.filter((id) => !chats.some((c) => c.ticket === id && c.status === 'open')).length + s.attention.failed.length;
   return h(
     'div',
@@ -242,7 +420,7 @@ function page(s: State): HTMLElement {
     h('div', { class: 'belt', 'aria-hidden': 'true' }),
     h('div', { class: 'legend' }, ...(['working', 'queued', 'waiting', 'stopped', 'blocked'] as TicketState[]).map((st) => h('span', {}, h('span', { class: `dot ${st}` }), STATE_LABEL[st]))),
     h('h2', {}, stage ? `${stage.label}${stage.steps.length > 1 ? ` (${stage.steps.join(', ')})` : ''}` : 'Your tickets'),
-    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Assign one to yourself on the board, then run make pick.'),
+    ticketTable(list, stage ? `Nothing in ${stage.label} right now.` : 'No tickets yet. Assign one to yourself on the board, and it shows up here within a minute.'),
     usageTable(s),
   );
 }
@@ -370,7 +548,7 @@ function settingsDrawer(): Child[] {
   const all = settings?.settings ?? [];
   return [
     h('h3', {}, 'Settings'),
-    h('p', { class: 'muted' }, 'Saved in this factory\'s project.yaml, for you and, once you commit it, your team. They apply from the next make pick.'),
+    h('p', { class: 'muted' }, 'Saved in this factory\'s project.yaml, for you and, once you commit it, your team. They apply from the next run.'),
     ...[...new Set(all.map((s) => s.group))].flatMap((g) => [h('h2', {}, g), h('div', { class: 'panel' }, ...all.filter((s) => s.group === g).map(settingRow))]),
     settings ? saveBar() : h('p', { class: settingsNote ? 'error' : 'muted' }, settingsNote?.text ?? 'Loading…'),
   ];
@@ -408,8 +586,13 @@ function ticketDrawer(t: Ticket): Child[] {
   return [
     h('div', {}, h('code', {}, t.id), ' ', pill(t)),
     h('h3', {}, t.title ?? 'Untitled'),
-    h('div', {}, link(t.url, 'Open the ticket ↗'), chat ? h('button', { class: 'linkish', onclick: () => openDrawer('chat', t.id) }, chat.status === 'open' ? ' · Answer the questions' : ' · The questions chat') : null),
+    h('div', {}, link(t.url, 'Open the ticket ↗'), chat ? h('button', { class: 'linkish', onclick: () => openDrawer('chat', t.id) }, chat.status === 'open' ? '\u00a0· Answer the questions' : '\u00a0· The questions chat') : null),
+    t.next.run || t.next.hint ? h('div', { class: 'actions' }, runButton(t), h('span', { class: 'muted hint' }, blockers(t).length && t.next.run ? h('span', { class: 'blockedby' }, `Still blocked by ${blockers(t).map((l) => l.id).join(', ')}. `) : null, t.next.hint)) : null,
     h('div', { class: 'steps' }, ...FLOW.map((st) => h('span', { class: st === t.step ? 'now' : seen.has(st) ? 'done' : '' }, st))),
+    t.links.length ? h('h2', {}, 'Related tickets') : null,
+    t.links.length
+      ? h('div', { class: 'panel' }, h('table', {}, h('tbody', {}, ...t.links.map((l) => h('tr', { class: l.done ? 'finished' : '' }, h('td', { class: l.kind === 'blocked_by' && !l.done ? 'blockedby' : 'muted' }, l.label), h('td', {}, ticketRef(l)), h('td', {}, l.title), h('td', { class: 'muted' }, l.statusName))))))
+      : null,
     h('h2', {}, 'Repos and pull requests'),
     t.repos.length
       ? h('div', { class: 'panel' }, h('table', {}, h('tbody', {}, ...t.repos.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, h('code', {}, r.branch ?? '-')), h('td', {}, r.pr ? link(r.pr, 'PR ↗') : '-', r.prState ? h('span', { class: 'muted' }, ` ${r.prState}${r.prState === 'open' && r.checks ? ` · CI ${r.checks}` : ''}`) : null))))))
@@ -443,7 +626,8 @@ function chatDrawer(c: Thread): Child[] {
     c.messages.length || busy ? log : h('p', { class: 'empty' }, 'Answer the questions, or ask the advisor what the code does today.'),
     chatError ? h('p', { class: 'error', role: 'alert' }, chatError) : null,
   ];
-  if (c.status !== 'open') return [...intro, h('h2', {}, 'Summary posted on the ticket'), h('pre', { class: 'evidence' }, c.summary ?? '')];
+  const answered = state?.tickets.find((t) => t.id === c.ticket);
+  if (c.status !== 'open') return [...intro, answered?.next.run ? h('div', { class: 'actions' }, runButton(answered), h('span', { class: 'muted hint' }, answered.next.hint)) : null, h('h2', {}, 'Summary posted on the ticket'), h('pre', { class: 'evidence' }, c.summary ?? '')];
 
   if (draft !== null) {
     const area = h('textarea', { rows: '14', 'aria-label': 'Summary to post on the ticket', maxlength: '8000' }) as HTMLTextAreaElement;
@@ -452,7 +636,7 @@ function chatDrawer(c: Thread): Child[] {
     return [
       ...intro,
       h('h2', {}, 'Summary for the ticket'),
-      h('p', { class: 'muted' }, 'Edit it if needed. Posting adds it as one comment on the ticket and lets the factory write the plan (make pick).'),
+      h('p', { class: 'muted' }, 'Edit it if needed. Posting adds it as one comment on the ticket and lets the factory write the plan.'),
       area,
       h(
         'div',
@@ -503,6 +687,7 @@ async function act(ticket: string, action: 'message' | 'summary' | 'resolve', bo
     renderDrawer();
     render();
   }
+  if (action === 'resolve') void load();
 }
 
 function renderDrawer(): void {
@@ -547,8 +732,10 @@ function render(): void {
 
 async function load(): Promise<void> {
   try {
-    [state, chats] = await Promise.all([api<State>('/api/state'), api<Thread[]>('/api/chats')]);
+    [state, chats, runs] = await Promise.all([api<State>('/api/state'), api<Thread[]>('/api/chats'), api<Run[]>('/api/runs')]);
     render();
+    renderRuns();
+    watchRuns();
   } catch (e) {
     console.error(e);
     document.getElementById('updated')!.textContent = `offline (${(e as Error).message})`;

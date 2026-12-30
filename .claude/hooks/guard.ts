@@ -250,6 +250,9 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
     if (words.some((w) => STATE.test(w)) && !['cat', 'ls', 'head', 'tail', 'jq'].includes(cmd)) {
       block('budgets, the circuit breaker and the other factory state are managed only by its own scripts.');
     }
+    if (/^(curl|wget)$/.test(cmd) && words.some((w) => /x-factory-token/i.test(w))) {
+      block('the Factory UI is for humans: it starts runs, answers questions and changes budgets.');
+    }
     if (/^(curl|wget)$/.test(cmd) && words.some((w) => /\.env\b/.test(w))) block('sending .env files anywhere is not allowed.');
     if (['cat', 'head', 'tail', 'less', 'more', 'source', '.', 'cp', 'grep'].includes(cmd) && words.slice(1).some(isSecretEnvFile)) {
       block('.env files hold real secrets and are never read by agents.');

@@ -15,8 +15,9 @@ import { getPath, loadConfig } from '../../../scripts/factory/config.ts';
 import { readEvents, type FactoryEvent, type Step } from '../../../scripts/factory/events.ts';
 import { hasProject, readProject, ticketKey, type Project } from '../../../scripts/factory/project.ts';
 import { openStore, runningTickets } from '../../../scripts/factory/store.ts';
-import type { FactoryStatus } from '../../../scripts/factory/tracker/adapter.ts';
+import type { FactoryStatus, TicketLink } from '../../../scripts/factory/tracker/adapter.ts';
 import { listWorktrees } from '../../../scripts/factory/workspace.ts';
+import { ticketTree, type TreeRow } from './tree.ts';
 
 export type StageId = 'intake' | 'planning' | 'approve' | 'build' | 'quality' | 'ship' | 'merge' | 'shipped';
 
@@ -52,10 +53,14 @@ export interface TicketView {
   stage: StageId | null;
   /** queued: the factory's next run can take it. stopped: a run ended halfway; running it again continues. idle: yours on the board, not started by the factory. */
   state: 'working' | 'waiting' | 'queued' | 'blocked' | 'failed' | 'done' | 'stopped' | 'idle';
+  /** What a run would do now (null: nothing, `hint` says what a person does first). */
+  next: { run: string | null; hint: string };
   /** The ticket's status on the board, as last synced. */
   boardStatus: string | null;
   updatedAt: string | null;
   stale: boolean;
+  /** Its parent, sub-tickets, blockers and other linked tickets. */
+  links: TicketLink[];
   repos: { name: string; branch: string | null; pr: string | null; prState: string | null; checks: string | null }[];
   budget: { tokens: number; maxTokens: number; fixRounds: number; maxFixRounds: number; blocked: boolean; reason: string | null; costUsd: number };
   events: FactoryEvent[];
@@ -76,6 +81,8 @@ export interface State {
   project: { name: string; tracker: string; board: string; repos: { name: string; url: string; role: string }[] } | null;
   stages: (Stage & { count: number; active: boolean; failed: boolean })[];
   tickets: TicketView[];
+  /** The open tickets as a list to show: sub-tickets under their parent, blockers first. */
+  tree: TreeRow[];
   attention: { waiting: string[]; failed: string[]; stale: string[] };
   usage: UsageView;
   feed: FactoryEvent[];
@@ -95,6 +102,7 @@ interface BoardRow {
   status: FactoryStatus | null;
   status_name: string;
   updated_at: string;
+  links: string;
 }
 interface PrRow {
   ticket: string;
@@ -124,6 +132,39 @@ function place(step: Step | null, board: FactoryStatus | null, f: { running: boo
   return { stage, state: 'stopped' };
 }
 
+/**
+ * What starting this ticket would do, from the last copy of the board. Only a guide for the page:
+ * the run reads the ticket again and decides itself (scripts/factory/workflow.ts, step()).
+ */
+function nextRun(b: BoardRow | undefined, f: { state: TicketView['state']; known: boolean; chat: string | undefined }, name: (s: FactoryStatus) => string): TicketView['next'] {
+  const no = (hint: string) => ({ run: null, hint });
+  if (f.state === 'working') return no('The factory is working on it.');
+  if (f.state === 'done') return no('');
+  if (f.state === 'blocked') return no('The factory stopped after too many tries. Its comment on the ticket says how to go on.');
+  if (!b) return no('It is not among your open tickets on the board.');
+  switch (b.status) {
+    case 'todo':
+      return { run: 'Plan it', hint: 'The advisor reads the ticket and the code, then asks you questions or writes a plan. Nothing is coded yet.' };
+    case 'needs_input':
+      if (f.chat === 'resolved') return { run: 'Write the plan', hint: 'The advisor writes the plan from your answers.' };
+      return no(f.chat === 'open' ? 'Answer the open questions first.' : `The factory's comment on the ticket says what it needs. Then move the ticket to '${name('todo')}'.`);
+    case 'plan_review':
+      return no(`Read the plan on the ticket. To approve it, move the ticket to '${name('ready_for_dev')}'. To change it, comment what to change and move it to '${name('todo')}'.`);
+    case 'ready_for_dev':
+      if (f.known) return { run: 'Build it', hint: 'Writes the tests and the code, runs the checks and the review, and opens the PRs. You merge them.' };
+      break;
+    case 'in_progress':
+      if (f.known) return { run: 'Continue', hint: 'Goes on where the last run stopped.' };
+      break;
+    case 'in_review':
+      if (f.known) return { run: 'Check the PRs', hint: 'Works on the changes you requested on GitHub, or notes that the PRs are merged.' };
+      break;
+    case null:
+      return no(`The factory does not know the status '${b.status_name}'. New work starts in '${name('todo')}'; if your board has another name for it, map it in project.yaml (SETUP.md section 3).`);
+  }
+  return no(`This factory has no plan for it. Move it to '${name('todo')}' to have it planned.`);
+}
+
 const cents = (n: number): number => Math.round(n * 100) / 100;
 
 export function collect(hub: string, now = new Date()): State {
@@ -138,7 +179,7 @@ export function collect(hub: string, now = new Date()): State {
   const db = openStore(hub);
   const events = readEvents(hub).filter((e) => inProject(e.ticket));
   const runs = readRuns(hub).filter((r) => inProject(r.ticket));
-  const board = (db.prepare('SELECT id, title, url, status, status_name, updated_at FROM tickets').all() as unknown as BoardRow[]).filter((t) => inProject(t.id));
+  const board = (db.prepare('SELECT id, title, url, status, status_name, updated_at, links FROM tickets').all() as unknown as BoardRow[]).filter((t) => inProject(t.id));
   const prs = db.prepare('SELECT ticket, repo, url, state, checks FROM prs').all() as unknown as PrRow[];
   const meta = Object.fromEntries((db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
   const running = runningTickets(hub);
@@ -165,16 +206,19 @@ export function collect(hub: string, now = new Date()): State {
     const money = budgets.read(id);
     const updatedAt = [last?.at, mine.at(-1)?.at, b?.updated_at].filter((x) => x !== undefined).sort().at(-1) ?? null;
     const step = last?.step ?? null;
-    const at = place(step, b?.status ?? null, { running: running.has(id), blocked: money.blocked, answered: readThread(hub, id)?.status === 'resolved' });
+    const chat = readThread(hub, id)?.status;
+    const at = place(step, b?.status ?? null, { running: running.has(id), blocked: money.blocked, answered: chat === 'resolved' });
     return {
       id,
       title: b?.title ?? evs.findLast((e) => e.title)?.title ?? null,
       url: safeUrl(b?.url ?? evs.findLast((e) => e.url)?.url),
       step,
       ...at,
+      next: nextRun(b, { state: at.state, known: !!step, chat }, (s) => String(getPath(cfg, `statuses.${s}`) ?? s)),
       boardStatus: b?.status_name ?? null,
       updatedAt,
       stale: !!step && !!updatedAt && at.state !== 'done' && now.getTime() - Date.parse(updatedAt) > STALE_HOURS * 3_600_000,
+      links: b ? (JSON.parse(b.links) as TicketLink[]).map((l) => ({ ...l, url: safeUrl(l.url) ?? '' })) : [],
       repos: [...new Set([...own.map((t) => t.repo), ...pr.keys()])].sort().map((name) => ({ name, branch, pr: safeUrl(pr.get(name)?.url), prState: pr.get(name)?.state ?? null, checks: pr.get(name)?.checks ?? null })),
       budget: { tokens: money.tokens, maxTokens, fixRounds: money.fixRounds, maxFixRounds, blocked: money.blocked, reason: money.blockedReason, costUsd: cents(mine.reduce((n, m) => n + (m.costUsd ?? 0), 0)) },
       events: evs.slice(-30),
@@ -233,6 +277,7 @@ export function collect(hub: string, now = new Date()): State {
       : null,
     stages,
     tickets,
+    tree: ticketTree(tickets.filter((t) => t.state !== 'done')),
     attention: {
       waiting: tickets.filter((t) => t.state === 'waiting').map((t) => t.id),
       failed: tickets.filter((t) => t.state === 'blocked' || t.state === 'failed').map((t) => t.id),

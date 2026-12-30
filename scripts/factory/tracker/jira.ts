@@ -1,11 +1,11 @@
 // Jira Cloud through its REST API v3 (basic auth: account email + API token).
 // A scoped token only works through Atlassian's gateway: set board.cloud_id in project.yaml.
 
-import { statusOf, STATUSES, type BoardConfig, type FactoryStatus, type PlanSections, type RelatedTicket, type SubTicket, type Ticket, type TicketDetail, type TrackerAdapter } from './adapter.ts';
+import { statusOf, STATUSES, type BoardConfig, type FactoryStatus, type PlanSections, type RelatedTicket, type SubTicket, type Ticket, type TicketDetail, type TicketLink, type TrackerAdapter } from './adapter.ts';
 import { replacePlanAdf, toAdf, toMarkdown, type AdfDoc } from './adf.ts';
 import { callJson, TrackerError, type HttpOptions } from './http.ts';
 
-const FIELDS = ['summary', 'status', 'issuetype', 'parent', 'labels', 'created', 'updated'];
+const FIELDS = ['summary', 'status', 'issuetype', 'parent', 'subtasks', 'issuelinks', 'labels', 'created', 'updated'];
 
 interface IssueType {
   name: string;
@@ -14,10 +14,10 @@ interface IssueType {
 /** What Jira embeds for a linked issue: no description, so it is fetched. */
 interface Linked {
   key: string;
-  fields: { summary: string; status: { name: string }; issuetype?: IssueType };
+  fields: { summary: string; status: { name: string; statusCategory?: { key: string } }; issuetype?: IssueType };
 }
 interface IssueLink {
-  type: { inward: string; outward: string };
+  type: { name?: string; inward: string; outward: string };
   inwardIssue?: Linked;
   outwardIssue?: Linked;
 }
@@ -36,6 +36,27 @@ interface Transition {
 }
 
 const quote = (s: string): string => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+/** The type's name, so that it also works where the relation's words are translated. */
+function linkKind(l: IssueLink): TicketLink['kind'] {
+  const words = l.outwardIssue ? l.type.outward : l.type.inward;
+  if (/blocked by|depends on/i.test(words)) return 'blocked_by';
+  if (/^blocks\b|depended on by/i.test(words)) return 'blocks';
+  if (l.type.name?.toLowerCase() === 'blocks') return l.outwardIssue ? 'blocks' : 'blocked_by';
+  return 'related';
+}
+
+/** Every ticket this one is linked to, parent first. */
+function linked({ fields: f }: Issue): { kind: TicketLink['kind']; label: string; to: Linked }[] {
+  return [
+    ...(f.parent ? [{ kind: 'parent' as const, label: 'parent', to: f.parent }] : []),
+    ...(f.subtasks ?? []).map((to) => ({ kind: 'child' as const, label: 'sub-ticket', to })),
+    ...(f.issuelinks ?? []).flatMap((l) => {
+      const to = l.outwardIssue ?? l.inwardIssue;
+      return to ? [{ kind: linkKind(l), label: l.outwardIssue ? l.type.outward : l.type.inward, to }] : [];
+    }),
+  ];
+}
+
 const iso = (s: string): string => new Date(s).toISOString();
 
 export class JiraAdapter implements TrackerAdapter {
@@ -95,6 +116,7 @@ export class JiraAdapter implements TrackerAdapter {
       type: type?.name,
       labels: f.labels,
       scope,
+      links: linked(i).map(({ kind, label, to }) => ({ kind, label, id: to.key, title: to.fields.summary, url: `https://${this.cfg.board.site}/browse/${to.key}`, statusName: to.fields.status.name, done: to.fields.status.statusCategory?.key === 'done' })),
       createdAt: iso(f.created),
       updatedAt: iso(f.updated),
     };
@@ -116,7 +138,7 @@ export class JiraAdapter implements TrackerAdapter {
 
   async getTicket(id: string): Promise<TicketDetail> {
     const [issue, scope, mine] = await Promise.all([
-      this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description', 'subtasks', 'issuelinks'].join(',')}`)),
+      this.call<Issue>('GET', this.issue(id, `?fields=${[...FIELDS, 'description'].join(',')}`)),
       this.scopes(`key = ${quote(id)}`),
       this.search(`key = ${quote(id)} AND assignee = currentUser()`, ['status']),
     ]);
@@ -130,16 +152,12 @@ export class JiraAdapter implements TrackerAdapter {
     return { ...this.ticket(issue, scope(issue.key)), mine: mine.length > 0, description: toMarkdown(issue.fields.description), comments, related: await this.related(issue) };
   }
 
-  private async related({ fields: f }: Issue): Promise<RelatedTicket[]> {
-    const links: [string, Linked][] = [
-      ...(f.parent ? [['parent', f.parent] as [string, Linked]] : []),
-      ...(f.subtasks ?? []).map((s): [string, Linked] => ['sub-ticket', s]),
-      ...(f.issuelinks ?? []).flatMap((l): [string, Linked][] => (l.outwardIssue ? [[l.type.outward, l.outwardIssue]] : l.inwardIssue ? [[l.type.inward, l.inwardIssue]] : [])),
-    ].slice(0, 20);
+  private async related(i: Issue): Promise<RelatedTicket[]> {
+    const links = linked(i).slice(0, 20);
     if (!links.length) return [];
-    const found = await this.search(`key in (${links.map(([, l]) => quote(l.key)).join(', ')})`, ['description']);
+    const found = await this.search(`key in (${links.map((l) => quote(l.to.key)).join(', ')})`, ['description']);
     const text = new Map(found.map((i) => [i.key, toMarkdown(i.fields.description)]));
-    return links.map(([relation, l]) => ({ id: l.key, relation, title: l.fields.summary, statusName: l.fields.status.name, description: text.get(l.key) ?? '' }));
+    return links.map(({ label, to }) => ({ id: to.key, relation: label, title: to.fields.summary, statusName: to.fields.status.name, description: text.get(to.key) ?? '' }));
   }
 
   async comment(id: string, body: string): Promise<void> {

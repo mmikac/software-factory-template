@@ -28,7 +28,7 @@ import { createPr, failureLog, findPr, prStatus, reviewFeedback, updatePr } from
 import { buildGraph, buildTicketGraph, graphFor, readGraph, ticketGraphFile, type Exec } from './graph.ts';
 import { workspaceRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
-import { silent, watchExec, watchShell, withProgress, type Progress } from './progress.ts';
+import { createProgress, reportTo, silent, watchExec, watchShell, withProgress, type Progress } from './progress.ts';
 import { checkTicket, readProject, type Project } from './project.ts';
 import * as prompt from './prompts.ts';
 import { saveEvidence, securityCheck, toMarkdown } from './security.ts';
@@ -532,7 +532,7 @@ export class Workflow {
           this.d.progress.log(`${r.name}: no CI ran on ${url}; check it yourself before merging`);
           break;
         }
-        if (i >= deadline) throw new Stop(`CI of ${url} is still running. Run make pick T=${t.id} again when it is done`);
+        if (i >= deadline) throw new Stop(`CI of ${url} is still running. Run ${t.id} again when it is done`);
         this.d.progress.detail(`${r.name}: ${s.checks === 'none' ? 'no checks yet' : s.checks}, looking again every ${POLL_MS / 1000}s`);
         await this.d.sleep(POLL_MS);
       }
@@ -644,15 +644,19 @@ export function realDeps(factory: string, progress: Progress = silent): Deps {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  // --report: the Factory UI started this and reads JSON lines.
+  const report = process.argv[3] === '--report' ? reportTo(process.stdout.fd) : undefined;
   try {
     const o = await withProgress((p) => {
       p.step('reading the board');
       return new Workflow(factory, realDeps(factory, p)).pick(process.argv[2] || undefined);
-    });
-    console.log(`${o.ticket ? `${o.ticket}: ` : ''}${o.message}`);
+    }, report?.progress ?? createProgress());
+    if (report) report.outcome({ state: o.state === 'nothing' ? 'refused' : o.state, message: o.message });
+    else console.log(`${o.ticket ? `${o.ticket}: ` : ''}${o.message}`);
     process.exit(o.state === 'blocked' ? BREAKER_EXIT : 0);
   } catch (e) {
-    process.stderr.write(`pick: ${(e as Error).message}\n`);
+    if (report) report.outcome({ state: e instanceof Stop ? 'refused' : 'failed', message: (e as Error).message });
+    else process.stderr.write(`pick: ${(e as Error).message}\n`);
     process.exit(1);
   }
 }

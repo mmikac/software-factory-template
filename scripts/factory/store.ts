@@ -39,6 +39,8 @@ export const MIGRATIONS: readonly string[] = [
    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
   // A ticket keeps its first branch, whatever happens to its type or the settings.
   'CREATE TABLE branches (ticket TEXT PRIMARY KEY, branch TEXT NOT NULL) STRICT;',
+  // Parent, sub-tickets and blockers of the board's tickets, as JSON (TicketLink[]).
+  "ALTER TABLE tickets ADD COLUMN links TEXT NOT NULL DEFAULT '[]';",
 ];
 
 const open = new Map<string, DatabaseSync>();

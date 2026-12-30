@@ -61,7 +61,7 @@ beforeEach(() => {
 });
 
 function ticket(status: FactoryStatus, more: Partial<TicketDetail> = {}): TicketDetail {
-  return { id: 'SHOP-1', title: 'Show orders', url: 'https://linear.app/a/SHOP-1', status, statusName: status, labels: ['claude'], scope: 'active', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', description: '## Context\nWhy\n\n## Acceptance criteria\n- [ ] AC1: orders are listed\n- totals are right', comments: [], related: [], mine: true, ...more };
+  return { id: 'SHOP-1', title: 'Show orders', url: 'https://linear.app/a/SHOP-1', status, statusName: status, labels: ['claude'], scope: 'active', links: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', description: '## Context\nWhy\n\n## Acceptance criteria\n- [ ] AC1: orders are listed\n- totals are right', comments: [], related: [], mine: true, ...more };
 }
 
 class Board implements TrackerAdapter {

@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../../../scripts/factory/budget.ts';
 import type { Step } from '../../../scripts/factory/events.ts';
+import { openThread, writeThread } from '../../../scripts/factory/chat.ts';
 import { lock, openStore } from '../../../scripts/factory/store.ts';
 import { noteSync } from '../../../scripts/factory/sync.ts';
 import { collect, STAGES } from './data.ts';
@@ -86,6 +87,37 @@ test('collect places each ticket of this board on the floor by its latest step',
   assert.deepEqual(s.stages.map((x) => x.id), STAGES.map((x) => x.id));
   assert.deepEqual([stage.build.count, stage.build.active, stage.quality.count, stage.quality.failed, stage.approve.count], [3, true, 0, true, 1]);
   assert.deepEqual(s.attention, { waiting: ['SHOP-4', 'SHOP-2'], failed: ['SHOP-3'], stale: [] });
+});
+
+test('what a run would do next follows the board, and says what a person does otherwise', () => {
+  const f = mkdtempSync(path.join(tmpdir(), 'ui-next-'));
+  writeFileSync(path.join(f, 'factory.config.yaml'), 'statuses: { todo: To Do, ready_for_dev: Ready }\n');
+  writeFileSync(path.join(f, 'project.yaml'), 'name: shop\ntracker: linear\nboard: { team: SHOP }\nkeys: [SHOP]\nrepos: []\n');
+  const db = openStore(f);
+  const links = JSON.stringify([{ kind: 'blocked_by', label: 'is blocked by', id: 'SHOP-9', title: 'x', url: 'javascript:alert(1)', statusName: 'Todo', done: false }]);
+  const add = (id: string, status: string | null, step?: Step) => {
+    db.prepare('INSERT INTO tickets (id, title, url, status, status_name, scope, labels, updated_at, synced_at, links) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, id, 'https://x.dev', status, status ?? 'Open', 'active', '[]', hoursAgo(1), hoursAgo(0), links);
+    if (step) db.prepare('INSERT INTO events (at, ticket, step) VALUES (?, ?, ?)').run(hoursAgo(1), id, step);
+  };
+  add('SHOP-1', 'todo');
+  add('SHOP-2', 'needs_input', 'needs-input');
+  add('SHOP-3', 'needs_input', 'needs-input');
+  add('SHOP-4', 'plan_review', 'plan-review');
+  add('SHOP-5', 'ready_for_dev', 'plan-review');
+  add('SHOP-6', 'ready_for_dev');
+  add('SHOP-7', 'in_progress', 'code');
+  add('SHOP-8', 'in_review', 'in-review');
+  add('SHOP-9', null);
+  openThread(f, 'SHOP-2', ['q']);
+  writeThread(f, { ...openThread(f, 'SHOP-3', ['q']), status: 'resolved', summary: 's' });
+  const s = collect(f, NOW);
+  const next = Object.fromEntries(s.tickets.map((x) => [x.id, x.next]));
+  assert.deepEqual(Object.fromEntries(Object.entries(next).sort().map(([id, n]) => [id, n.run])), { 'SHOP-1': 'Plan it', 'SHOP-2': null, 'SHOP-3': 'Write the plan', 'SHOP-4': null, 'SHOP-5': 'Build it', 'SHOP-6': null, 'SHOP-7': 'Continue', 'SHOP-8': 'Check the PRs', 'SHOP-9': null });
+  assert.match(next['SHOP-4'].hint, /move the ticket to 'Ready'.*move it to 'To Do'/, 'the names on this board');
+  assert.match(next['SHOP-6'].hint, /no plan/);
+  assert.match(next['SHOP-9'].hint, /does not know the status 'Open'/);
+  assert.equal(s.tickets[0].links[0].url, '', 'only http links reach the page');
+  assert.equal(s.tree[0].id, 'SHOP-9', 'it blocks the others');
 });
 
 test("collect sums usage for this board's tickets only", () => {

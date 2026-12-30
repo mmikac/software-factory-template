@@ -10,7 +10,7 @@ import { openStore } from './store.ts';
 import { noteSync, sync } from './sync.ts';
 import type { Ticket, TrackerAdapter } from './tracker/adapter.ts';
 
-const board = (ids: string[]): TrackerAdapter => ({ listTickets: async () => ids.map((id): Ticket => ({ id, title: id, url: 'https://x.dev', status: 'todo', statusName: 'Todo', scope: 'active', labels: ['claude'], createdAt: '', updatedAt: '2026-01-01' })) }) as unknown as TrackerAdapter;
+const board = (ids: string[]): TrackerAdapter => ({ listTickets: async () => ids.map((id): Ticket => ({ id, title: id, url: 'https://x.dev', status: 'todo', statusName: 'Todo', scope: 'active', labels: ['claude'], links: id === 'SHOP-2' ? [{ kind: 'blocked_by', label: 'is blocked by', id: 'SHOP-1', title: 'T', url: 'https://x.dev', statusName: 'Todo', done: false }] : [], createdAt: '', updatedAt: '2026-01-01' })) }) as unknown as TrackerAdapter;
 const gh = (state: string): Exec => () => ({ status: 0, out: JSON.stringify({ url: 'u', state, headRefOid: 'x', statusCheckRollup: [] }) });
 
 test('sync mirrors the board, follows open PRs, and notices the merge once', async () => {
@@ -22,6 +22,7 @@ test('sync mirrors the board, follows open PRs, and notices the merge once', asy
   db.prepare("INSERT INTO prs VALUES ('SHOP-1', 'api', 'https://github.com/a/api/pull/1', 'open', 'pending', '')").run();
   await sync(f, board(['SHOP-1', 'SHOP-2']), gh('OPEN'));
   assert.deepEqual(ids(), ['SHOP-1', 'SHOP-2']);
+  assert.match((db.prepare("SELECT links FROM tickets WHERE id = 'SHOP-2'").get() as { links: string }).links, /blocked_by.*SHOP-1/);
   assert.equal(readEvents(f).length, 1);
   await sync(f, board(['SHOP-2']), gh('MERGED'));
   await sync(f, board(['SHOP-2']), gh('MERGED'));

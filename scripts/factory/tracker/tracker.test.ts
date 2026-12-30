@@ -92,6 +92,22 @@ test('Linear: check reports statuses missing on the board; GraphQL errors and re
   await assert.rejects(t.setStatus('SHOP-1', 'done'), /no status 'Done'/);
 });
 
+test('links: what blocks what, in both trackers', async () => {
+  const other = (n: number, type = 'started') => ({ identifier: `SHOP-${n}`, title: `T${n}`, url: `https://linear.app/a/SHOP-${n}`, state: { name: 'X', type } });
+  const node = { ...issue(1, null), parent: other(2), children: { nodes: [other(3, 'completed')] }, relations: { nodes: [{ type: 'blocks', relatedIssue: other(4) }, { type: 'related', relatedIssue: other(5) }] }, inverseRelations: { nodes: [{ type: 'blocks', issue: other(6) }] } };
+  const lin = api((s) => ({ body: { data: op(s) === 'Setup' ? setup : { issues: { nodes: [node], pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+  const [l] = await new LinearAdapter('k', linearCfg, lin).listTickets();
+  assert.deepEqual(l.links.map((x) => [x.kind, x.id, x.done]), [['parent', 'SHOP-2', false], ['child', 'SHOP-3', true], ['blocks', 'SHOP-4', false], ['related', 'SHOP-5', false], ['blocked_by', 'SHOP-6', false]]);
+
+  const to = (n: number) => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: 'X', statusCategory: { key: 'new' } } } });
+  const german = { name: 'Blocks', inward: 'wird blockiert von', outward: 'blockiert' };
+  const issuelinks = [{ type: german, inwardIssue: to(2) }, { type: german, outwardIssue: to(3) }, { type: { name: 'Dependency', inward: 'is depended on by', outward: 'depends on' }, outwardIssue: to(4) }, { type: { name: 'Dependency', inward: 'is depended on by', outward: 'depends on' }, inwardIssue: to(5) }, { type: { name: 'Relates', inward: 'relates to', outward: 'relates to' }, outwardIssue: to(6) }];
+  const fields = { summary: 'T1', status: { name: 'Todo' }, labels: [], created: '2026-01-01T00:00:00Z', updated: '2026-01-01T00:00:00Z', subtasks: [to(7)], issuelinks };
+  const jira = api((s) => ({ body: { issues: String(s.body.jql).includes('sprint') ? [] : [{ key: 'SHOP-1', fields }] } }));
+  const [j] = await new JiraAdapter('e', 't', jiraCfg, jira).listTickets();
+  assert.deepEqual(j.links.map((x) => [x.kind, x.id]), [['child', 'SHOP-7'], ['blocked_by', 'SHOP-2'], ['blocks', 'SHOP-3'], ['blocked_by', 'SHOP-4'], ['blocks', 'SHOP-5'], ['related', 'SHOP-6']]);
+});
+
 test('retries: a rate limit always, a server error or lost connection only for reads', async () => {
   const limited = api((_s, n) => (n === 1 ? { status: 400, body: { errors: [{ message: 'slow down', extensions: { code: 'RATELIMITED' } }] } } : { body: { data: { commentCreate: { success: true } } } }));
   await new LinearAdapter('k', linearCfg, limited).comment('SHOP-1', 'x');
@@ -198,7 +214,7 @@ test('Jira: a scoped token goes through the gateway', async () => {
 
 test('Jira: the parent and linked tickets come with their text', async () => {
   let assigned = true;
-  const linked = (n: number) => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: 'Done' } } });
+  const linked = (n: number) => ({ key: `SHOP-${n}`, fields: { summary: `T${n}`, status: { name: 'Done', statusCategory: { key: 'done' } } } });
   const f = api((s) => {
     if (s.url.includes('/comment')) return { body: { comments: [{ author: { displayName: 'Ann' }, body: toAdf('Hi **you**'), created: '2026-01-02T00:00:00.000+0000' }], total: 1 } };
     const jql = String(s.body.jql ?? '');
@@ -211,6 +227,7 @@ test('Jira: the parent and linked tickets come with their text', async () => {
   const t = await new JiraAdapter('e', 't', jiraCfg, f).getTicket('SHOP-1');
   assert.deepEqual(t.comments.map((c) => [c.author, c.body]), [['Ann', 'Hi **you**']]);
   assert.deepEqual(t.related.map((r) => [r.id, r.relation, r.description]), [['SHOP-8', 'parent', 'The epic'], ['SHOP-7', 'is blocked by', '']]);
+  assert.deepEqual(t.links.map((l) => [l.kind, l.id, l.url, l.done]), [['parent', 'SHOP-8', 'https://acme.atlassian.net/browse/SHOP-8', true], ['blocked_by', 'SHOP-7', 'https://acme.atlassian.net/browse/SHOP-7', true]]);
   assert.equal(t.mine, true);
   assigned = false;
   assert.equal((await new JiraAdapter('e', 't', jiraCfg, f).getTicket('SHOP-1')).mine, false);

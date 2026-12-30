@@ -9,11 +9,14 @@
 //   POST /api/chat/<ID>/message     { text }     ask the advisor (docs/adr/0011)
 //   POST /api/chat/<ID>/summary     {}           the advisor drafts the summary; nothing is posted
 //   POST /api/chat/<ID>/resolve     { summary }  post the summary you confirmed on the ticket
+//   GET  /api/runs                  runs started here: what each is doing, or how it ended
+//   POST /api/run/<ID>/start        {}           take the ticket through its next step (docs/adr/0018)
+//   POST /api/run/<ID>/stop         {}
 //   GET  /api/settings              the factory's settings (docs/adr/0016)
 //   POST /api/settings              { revision, values }  save the changed ones in project.yaml
 //
-// The chat and the settings are the only things that write. Approving plans and merging
-// stay in the tracker and GitHub. Defences: binds 127.0.0.1 and refuses other Host headers (no DNS
+// The chat, the runs and the settings are the only things that write. Approving plans and
+// merging stay in the tracker and GitHub: a run stops at both, as on the command line. Defences: binds 127.0.0.1 and refuses other Host headers (no DNS
 // rebinding); a POST needs this server's Origin, a JSON body under 32 KB and the
 // request token from the page in x-factory-token (no cross-site requests); strict CSP.
 
@@ -28,6 +31,7 @@ import { hasProject } from '../../../scripts/factory/project.ts';
 import { readSettings, saveSettings, SettingsError } from '../../../scripts/factory/settings.ts';
 import { ChatError, ChatService } from './chat.ts';
 import { collect } from './data.ts';
+import { realRunDeps, RunService } from './runs.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.resolve(here, '..');
@@ -44,6 +48,7 @@ export interface HandlerOptions {
   /** The compiled client. `make ui` builds it; tests serve their own build. */
   clientFile?: string;
   chat?: ChatService;
+  runs?: RunService;
   /** The request token the page carries; random per server start. */
   token?: string;
 }
@@ -69,6 +74,7 @@ const sameToken = (a: string, b: string): boolean => a.length === b.length && ti
 export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
   const clientFile = opts.clientFile ?? path.join(hub, '.factory', 'ui', 'app.js');
   const chat = opts.chat ?? new ChatService(hub);
+  const runs = opts.runs ?? new RunService(hub);
   const token = opts.token ?? randomBytes(24).toString('hex');
   const origins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
 
@@ -83,11 +89,12 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(421, 'text/plain', 'wrong host\n');
     const url = new URL(req.url ?? '/', `http://${host}`);
     const chatRoute = /^\/api\/chat\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/(message|summary|resolve))?$/.exec(url.pathname);
+    const runRoute = /^\/api\/run\/([A-Za-z][A-Za-z0-9]*-\d+)\/(start|stop)$/.exec(url.pathname);
 
     try {
       if (req.method === 'POST') {
         const settings = url.pathname === '/api/settings';
-        if (!chatRoute?.[2] && !settings) return send(405, 'text/plain', 'method not allowed\n');
+        if (!chatRoute?.[2] && !runRoute && !settings) return send(405, 'text/plain', 'method not allowed\n');
         if (!origins.has(String(req.headers.origin ?? ''))) return send(403, 'text/plain', 'cross-origin request refused\n');
         if (!sameToken(String(req.headers['x-factory-token'] ?? ''), token)) return send(403, 'text/plain', 'missing or wrong request token: reload the page\n');
         if (!/^application\/json\b/.test(String(req.headers['content-type'] ?? ''))) return send(415, 'text/plain', 'JSON only\n');
@@ -104,6 +111,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
           if (e instanceof ChatError) throw e;
           return json(400, { error: 'not JSON' });
         }
+        if (runRoute) return json(200, runs[runRoute[2] as 'start' | 'stop'](runRoute[1]));
         if (!chatRoute) return json(200, saveSettings(hub, body));
         const id = chatRoute[1].toUpperCase();
         if (chatRoute[2] === 'message') return json(200, await chat.send(id, body.text));
@@ -121,6 +129,7 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
       }
       if (url.pathname === '/api/state') return json(200, collect(hub));
       if (url.pathname === '/api/settings') return json(200, readSettings(hub));
+      if (url.pathname === '/api/runs') return json(200, runs.list());
       if (url.pathname === '/api/chats') return json(200, chat.list());
       if (chatRoute && !chatRoute[2]) return json(200, chat.get(chatRoute[1]));
       return send(404, 'text/plain', 'not found\n');
@@ -135,18 +144,42 @@ export function handler(hub: string, port: number, opts: HandlerOptions = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hub = path.resolve(ui, '../..');
   const port = Number(process.env.FACTORY_UI_PORT || getPath(loadConfig(hub), 'ui.port') || 4310);
-  const h = handler(hub, port);
+  let ended = (): void => {};
+  const runs = new RunService(hub, realRunDeps(hub, () => ended()));
+  const h = handler(hub, port, { runs });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.once(signal, () => {
+      const cut = runs.close();
+      if (cut) console.log(`\n${cut} was stopped too. Start it again to continue.`);
+      process.exit(0);
+    });
+  }
   createServer((req, res) => void h(req, res)).listen(port, '127.0.0.1', () => {
     console.log(`Factory UI: http://localhost:${port}  (Ctrl-C to stop)`);
   });
   if (hasProject(hub)) {
     // In its own process, so a slow tracker or gh never holds up the page.
     const every = Math.max(15, Number(getPath(loadConfig(hub), 'ui.sync_seconds') ?? 60)) * 1000;
-    const again = (): void => void setTimeout(syncOnce, every);
+    let timer: NodeJS.Timeout | undefined;
+    let syncing = false;
+    let soon = false;
+    const again = (): void => {
+      syncing = false;
+      if (soon) syncOnce();
+      else timer = setTimeout(syncOnce, every);
+    };
     const syncOnce = (): void => {
+      clearTimeout(timer);
+      syncing = true;
+      soon = false;
       const child = spawn(process.execPath, [path.join(hub, 'scripts', 'factory', 'sync.ts')], { cwd: hub, stdio: 'ignore' });
       child.once('error', again);
       child.once('exit', again);
+    };
+    // A run just moved its ticket: show that now, not in a minute.
+    ended = () => {
+      if (syncing) soon = true;
+      else syncOnce();
     };
     syncOnce();
   }

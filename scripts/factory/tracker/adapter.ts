@@ -5,6 +5,19 @@
 export const STATUSES = ['todo', 'needs_input', 'plan_review', 'ready_for_dev', 'in_progress', 'in_review', 'done', 'released'] as const;
 export type FactoryStatus = (typeof STATUSES)[number];
 
+/** How another ticket relates to this one. blocked_by: the other one must be finished first. */
+export interface TicketLink {
+  kind: 'parent' | 'child' | 'blocked_by' | 'blocks' | 'related';
+  /** The relation in the tracker's words, e.g. "is blocked by". */
+  label: string;
+  id: string;
+  title: string;
+  url: string;
+  statusName: string;
+  /** Finished or cancelled on the board. */
+  done: boolean;
+}
+
 export interface Ticket {
   id: string;
   title: string;
@@ -17,6 +30,7 @@ export interface Ticket {
   labels: string[];
   /** In the active cycle / open sprint, in the backlog, or planned elsewhere. */
   scope: 'active' | 'backlog' | 'other';
+  links: TicketLink[];
   createdAt: string;
   updatedAt: string;
 }

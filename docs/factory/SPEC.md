@@ -302,7 +302,7 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 | PreToolUse hook | Blocks pushes to `main`, force-push, merges, prod deploys, `.env` reads, any Docker, edits outside the worktree; in a `make pick` also every push and PR by an agent |
 | GitHub scope | `gh` token or GitHub App limited to the linked repos; branch protection on every `main` (checked at init) |
 | Secrets | The tracker key in the gitignored `.env`, removed from every agent's environment; agents can't read the file |
-| Factory UI writes | Only the questions chat: localhost, Host + Origin checks, a per-start request token, JSON under 32 KB; the advisor can't write to files or the tracker; code posts the summary, only after you confirm it (docs/adr/0011) |
+| Factory UI writes | Only the questions chat, starting and stopping a run, and the settings: localhost, Host + Origin checks, a per-start request token, JSON under 32 KB; the advisor can't write to files or the tracker; code posts the summary, only after you confirm it (docs/adr/0011) |
 | Production gate | Nothing reaches production without your OK |
 
 ---
@@ -316,9 +316,11 @@ The threat model, and how strong each layer is (the guard hook is a guard rail; 
 | **Needs you** | Tickets with open questions (opens the chat), plans to approve (links to the tracker), PRs to merge (links to GitHub), failed or blocked tickets | board mirror, events, chats, budgets |
 | **Questions chat** (docs/adr/0011) | The advisor's questions; a chat with the advisor about them; *Resolve…*: the advisor drafts a summary, you edit it and post it as one comment on the ticket | chats; each message is an advisor run |
 | **Factory floor** | The stages Intake, Planning, *You approve*, Build, Quality, Ship, *You merge*, Shipped, each a building with its tickets; click one for its tickets, a ticket for its steps, repos, PRs with their CI, budget, timeline and compliance evidence | board and PR mirror, events, budgets, `.factory/evidence/` |
+| **Your tickets** (docs/adr/0018) | Your open tickets as a tree: sub-tickets under their parent, blockers first, and what blocks what. A button takes a ticket through its next step, the same run as `make pick T=<ID>`; where a person is next, it says what to do | board mirror with parents and links, events |
+| **The current run** | Its step, what the agent is doing, for how long, warnings, how it ended; *Stop* | the run's own reports |
 | **Usage** | Runs, tokens in and out, cost, how often checks passed first time; tokens per step | runs |
 
-The questions chat and the settings (docs/adr/0016) are the UI's only writes. Approving plans, merging and retrying happen in the tracker and GitHub. The server accepts a POST only on the chat and settings routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
+The questions chat, starting and stopping a ticket's run, and the settings (docs/adr/0016) are the UI's only writes. Approving plans happens in the tracker and merging on GitHub: a run stops at both. One run at a time, and it ends with the UI. The server accepts a POST only on the chat, run and settings routes, only from its own Origin with the page's per-start request token and a JSON body under 32 KB; the summary is posted only after you confirm the exact text. All data is in `.factory/factory.db` (docs/adr/0014); while the UI runs, it copies the state of the board and PRs every `ui.sync_seconds`, without a model.
 
 ---
 
@@ -385,7 +387,7 @@ models: { scout: sonnet, advisor: opus, coder: sonnet, reviewer: opus,
 | `security T=<ID>` | Secret scan, dependency audit, license check |
 | `doctor` | Check the laptop and the project are set up |
 | `skills-update [S=<skill>]` | Show upstream changes of the vendored skills |
-| `ui` | Factory UI on localhost: what needs you, the questions chat, the floor |
+| `ui` | Factory UI on localhost: what needs you, your tickets and their next step, the questions chat, the floor |
 | `test` | The factory's own tests: hooks, scripts, adapters, UI |
 | `factory-start` / `factory-stop` | Dispatcher (Phase 2) |
 | `release` / `deploy-*` / `rollback` | Phase 4 |
@@ -438,7 +440,7 @@ Release agent, changelogs and tags, staging deploy, smoke tests, production gate
 | Which tickets | All that are assigned to me; a label is an optional filter |
 | Multi-repo tickets | Yes: plan per repo, one PR per repo, linked |
 | Code graph | graphify, one graph across all linked repos, Phase 1 |
-| UI | Phase 1; its only action is the questions chat. Approving and merging stay in the tracker and GitHub |
+| UI | Phase 1; it answers questions, starts and stops a ticket's next step, and changes settings (docs/adr/0011, 0016, 0018). Approving and merging stay in the tracker and GitHub |
 | Compliance | OWASP always; GDPR, SOC 2 / ISO 27001, PCI DSS / HIPAA as the project switches them on; evidence in every PR |
 | Object storage | S3-compatible, provider chosen at `make init` (skill knowledge only) |
 | Services | None in the factory: the stack is skills; each repo's checks and CI run its services |

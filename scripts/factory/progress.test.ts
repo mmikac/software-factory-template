@@ -5,7 +5,7 @@ import { mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createProgress, watchExec, watchShell, type Progress } from './progress.ts';
+import { createProgress, parseReport, reportTo, watchExec, watchShell, type Progress } from './progress.ts';
 import { activityOf, parseEvent } from './stream.ts';
 
 const screen = (columns = 80) => {
@@ -57,6 +57,18 @@ test('without a terminal it prints one line per step, and no animation', () => {
   p.step('web', { n: 2, of: 2 });
   p.stop();
   assert.equal(readFileSync(file, 'utf8'), '[1/2] api\nwarning: x\n[2/2] web\n');
+});
+
+test('a program that watches gets JSON lines, and anything else is not mistaken for one', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'progress-')), 'log');
+  const r = reportTo(openSync(file, 'w'));
+  r.progress.step('api', { n: 1, of: 2 });
+  r.progress.activity('Read a.ts\nb');
+  r.outcome({ state: 'done', message: 'merged' });
+  const read = readFileSync(file, 'utf8').trim().split('\n').map(parseReport);
+  assert.deepEqual(read, [{ progress: { type: 'step', label: 'api', at: { n: 1, of: 2 }, columns: 0 } }, { progress: { type: 'activity', text: 'Read a.ts\nb' } }, { outcome: { state: 'done', message: 'merged' } }]);
+  for (const line of ['', 'warning', '{"a":1}', 'null', '{"progress":{"type":"st']) assert.equal(parseReport(line), undefined);
+  assert.doesNotThrow(() => reportTo(9999).progress.log('nobody reads this'));
 });
 
 test('slow commands are named while they run', () => {

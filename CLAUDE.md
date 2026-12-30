@@ -42,7 +42,7 @@ project.yaml              this factory's project (make init): tracker, board, ke
 profiles/<repo>.yaml      each repo's approved profile (by hand, or make scan)
 scripts/factory/          workflow (make pick), prompts, claude (agent runs), tracker/ (Linear, Jira), github, graph, contracts, context, store (SQLite), sync, init, doctor
 scripts/worktree/         make wt / make wt-clean
-tools/factory-ui/         Factory UI (make ui): local page; the questions chat and the settings are its only writes
+tools/factory-ui/         Factory UI (make ui): local page; its only writes are the questions chat, starting a ticket's run, and the settings
 docs/factory/SPEC.md      the factory design; SECURITY.md the threat model; TODO.md what is not built yet
 docs/adr/                 architecture decision records (why the factory is built the way it is)
 .github/workflows/        the factory's CI (make check on every PR)
@@ -67,7 +67,7 @@ Edit only the factory's files and ticket worktrees; the clones in `workspace/<re
 | `make scan` / `make graph` | propose repo profiles / update the code graph; both off for now (docs/adr/0017) |
 | `make security T=<ID>` | secret scan, new vulnerable dependencies, licenses; evidence in `.factory/evidence/<ID>/` |
 | `make doctor` | check the laptop and the project are set up |
-| `make ui` | the Factory UI (localhost): floor, what needs you, the questions chat |
+| `make ui` | the Factory UI (localhost): what needs you, your tickets with a button for the next step (the same as `make pick T=<ID>`; for humans), the questions chat |
 | `make factory-update` | merge the template's changes on a new branch, for a reviewed PR |
 | `make budget T=<ID>` | the ticket's fix rounds, tokens and circuit breaker |
 
