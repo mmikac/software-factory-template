@@ -11,7 +11,7 @@ SHELL := bash
 MAKEFLAGS += --no-print-directory
 DEPS := node_modules/.factory-installed
 
-.PHONY: help init init-clone add-repo project install lint typecheck test check \
+.PHONY: help init reset init-clone add-repo project install lint typecheck test check \
   wt wt-clean claude pick skills-update budget budget-reset factory-update \
   scan graph sync security ui ui-build connect doctor factory-start factory-stop mutation release deploy-staging deploy-prod rollback
 
@@ -19,8 +19,11 @@ help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 # ---- Setup -----------------------------------------------------------------------
-init: $(DEPS) ## Set up this factory: tools, tracker + board, every GitHub repo, compliance, settings (ARGS="--answers f.json")
+init: $(DEPS) ## Set up this factory: tools, tracker + board, every GitHub repo (ARGS="--answers f.json")
 	@node scripts/factory/init.ts $(ARGS)
+
+reset: $(DEPS) ## Start over: delete this factory's project, clones and history, then make init again (asks first; KEY=1 also the tracker key)
+	@node scripts/factory/reset.ts $(if $(KEY),--key) $(if $(FORCE),--force) $(if $(YES),--yes)
 
 init-clone: $(DEPS) ## Clone the project's repos into workspace/ (again)
 	@node scripts/factory/init.ts clone

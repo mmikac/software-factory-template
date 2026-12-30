@@ -242,6 +242,9 @@ function checkBash(command: string, { root, cwd, agentType, env }: BashContext):
     if (words.some((w) => /(claude|scan)\.sh$/.test(w) || (!readsOnly && /factory\/workflow\.ts$/.test(w))) || (cmd === 'make' && words.slice(1).some((w) => w === 'claude' || w === 'pick' || w === 'scan'))) {
       block('starting Claude (make claude / make pick / make scan and their scripts) is for humans: a session must not start sessions.');
     }
+    if ((cmd === 'make' && words.slice(1).includes('reset')) || (!readsOnly && words.some((w) => /factory\/reset\.ts$/.test(w)))) {
+      block('make reset deletes the project, its clones and its budgets: only a human runs it.');
+    }
     const runsBudgetScript = cmd === 'node' && BUDGET_SCRIPT.test(words[1] ?? '');
     if (runsBudgetScript && words[2] === 'reset') block("only a human resets a ticket's budget / circuit breaker.");
     if (words.some((w) => STATE.test(w)) && !['cat', 'ls', 'head', 'tail', 'jq'].includes(cmd)) {

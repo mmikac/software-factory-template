@@ -66,6 +66,10 @@ const blocked = [
   'node --no-warnings ./scripts/factory/workflow.ts',
   './scripts/factory/workflow.ts ENG-1',
   'make claude',
+  'make reset',
+  'make reset YES=1 FORCE=1',
+  'make -s reset',
+  'node scripts/factory/reset.ts --yes',
   'make pick T=ENG-1',
 ];
 for (const command of blocked) {

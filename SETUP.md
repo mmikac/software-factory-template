@@ -54,6 +54,7 @@ It checks that `git`, `claude` and `gh` work, and each repo with your `gh` login
 
 A second `make init` is refused. Later:
 - `make add-repo REPO=acme/shop-admin ROLE=web` links one more repo (checked and cloned the same way);
+- `make reset` starts over: it shows what it deletes (`project.yaml`, `.mcp.json`, `profiles/`, `workspace/`, `.factory/`), asks, and then you can run `make init` again. GitHub and the board aren't touched, and the tracker key stays unless you add `KEY=1`. It stops when a ticket's work was never pushed (`FORCE=1` deletes that too);
 - `make init-clone` clones any missing repos again (for example on a new laptop);
 - `make project` shows the project.
 

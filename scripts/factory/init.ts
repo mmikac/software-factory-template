@@ -58,6 +58,8 @@ export interface Answers {
   settings: Record<string, unknown>;
 }
 
+const NEXT = 'Link another repo: make add-repo REPO=owner/name ROLE=api. Change settings: make ui. Start over: make reset';
+
 export type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string };
 
 const realRun: Run = (cmd, args) => {
@@ -230,7 +232,7 @@ export interface Result {
 export function init(factory: string, a: Answers, opts: { run?: Run; clone?: boolean; checks?: RepoCheck[] } = {}): Result {
   const run = opts.run ?? realRun;
   if (existsSync(projectFile(factory))) {
-    throw new Error('this factory is already set up (project.yaml exists). Edit project.yaml, or link another repo with: make add-repo REPO=owner/name ROLE=api');
+    throw new Error(`this factory is already set up (project.yaml exists). ${NEXT}`);
   }
   const errors = validate(a);
   if (errors.length) throw new Error(errors.join('\n'));
@@ -434,7 +436,7 @@ async function main(): Promise<void> {
   for (const t of tools) console.log(`  ${t.ok ? 'ok     ' : 'MISSING'} ${t.tool}: ${t.detail}`);
   if (tools.some((t) => !t.ok)) throw new Error('fix the MISSING tools above, then run make init again (gh is needed to check the repos)');
   if (existsSync(projectFile(factory))) {
-    throw new Error('this factory is already set up (project.yaml exists). Edit project.yaml, or link another repo with: make add-repo REPO=owner/name ROLE=api');
+    throw new Error(`this factory is already set up (project.yaml exists). ${NEXT}`);
   }
 
   let answers: Answers;

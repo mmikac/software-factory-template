@@ -56,6 +56,7 @@ Edit only the factory's files and ticket worktrees; the clones in `workspace/<re
 | Command | What |
 |---|---|
 | `make init` / `make add-repo REPO=owner/name ROLE=api` | set up this factory's project once / link one more repo |
+| `make reset` | delete this factory's project, clones and history to start over (for humans) |
 | `make check` | lint, typecheck and the factory's tests |
 | `make test` / `make lint` / `make typecheck` | the parts of `make check` |
 | `make wt T=<ID> [R=repo,repo]` / `make wt-clean T=<ID>` | create / remove the ticket's worktrees (one per repo, in `workspace/.worktrees/`) |
