@@ -5,14 +5,14 @@
 // and step, so usage and savings can be measured. The child gets no tracker key.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { createStore, loadBudgets, run as budget, tokensOf, BREAKER_EXIT, type ClaudeResult } from './budget.ts';
 import { getPath, loadConfig } from './config.ts';
 import { agentEnv } from './env.ts';
-import { graphFor } from './graph.ts';
-import { mcpFile, workspaceRoot } from './paths.ts';
+import { agentMcpFile, graphFor } from './graph.ts';
+import { workspaceRoot } from './paths.ts';
 import { activityOf, parseEvent } from './stream.ts';
 
 export interface RunResult {
@@ -114,6 +114,7 @@ export function createAgent(factory: string, runner: Runner = realRunner, onActi
 
     const config = loadConfig(factory);
     const model = getPath(config, `models.${req.agent}`);
+    const mcp = agentMcpFile(factory);
     const args = [
       '-p',
       '--agent', req.agent,
@@ -125,7 +126,7 @@ export function createAgent(factory: string, runner: Runner = realRunner, onActi
       ...(req.schema ? ['--json-schema', JSON.stringify(req.schema)] : []),
       ...(req.systemPrompt ? ['--append-system-prompt', req.systemPrompt] : []),
       ...(req.allow?.length ? ['--allowedTools', req.allow.join(',')] : []),
-      ...(existsSync(mcpFile(factory)) ? ['--mcp-config', mcpFile(factory), '--strict-mcp-config'] : []),
+      ...(mcp ? ['--mcp-config', mcp, '--strict-mcp-config'] : []),
     ];
     mkdirSync(workspaceRoot(factory), { recursive: true });
     const env: NodeJS.ProcessEnv = {

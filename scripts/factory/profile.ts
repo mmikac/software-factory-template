@@ -68,7 +68,7 @@ export function roleIn(factory: string, repo: string): string | undefined {
 
 export function readProfile(factory: string, repo: string): { profile?: Profile; errors: string[] } {
   const file = profilePath(factory, repo);
-  if (!existsSync(file)) return { errors: [`no profile for ${repo} (make scan)`] };
+  if (!existsSync(file)) return { errors: [`no profile for ${repo}`] };
   const data = parse(readFileSync(file, 'utf8')) as unknown;
   const errors = validateProfile(data, repo, roleIn(factory, repo));
   if (errors.length) return { errors: errors.map((e) => `${path.basename(file)}: ${e}`) };

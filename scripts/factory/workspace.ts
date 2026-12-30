@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getPath, loadConfig } from './config.ts';
+import { getPath, isOn, loadConfig } from './config.ts';
 import { agentEnv } from './env.ts';
 import { commandEnv } from './git-env.ts';
 import { workspaceRoot, worktreesRoot } from './paths.ts';
@@ -199,7 +199,7 @@ export interface CheckResult {
 /**
  * Runs each approved profile's `check` in every worktree with work (of one
  * ticket, or of all tickets). A worktree with work but no
- * approved profile fails: its gate is unknown.
+ * approved profile fails: its gate is unknown. With make scan off it is left to the repo's CI.
  */
 export function runChecks(hub: string, ticket?: string, exec: Exec = realExec, shell = realShell): CheckResult {
   const p = readProject(hub);
@@ -210,6 +210,10 @@ export function runChecks(hub: string, ticket?: string, exec: Exec = realExec, s
     const link = p.repos.find((r) => r.name === w.repo);
     if (!link || !hasWork(w.dir, link.default_branch ?? 'main', exec)) continue;
     const { profile, errors } = readProfile(hub, w.repo);
+    if (!profile?.approved && !isOn(hub, 'scan')) {
+      report.push(`skip ${w.ticket}/${w.repo}: no approved profile, so only its CI checks it`);
+      continue;
+    }
     if (!profile || !profile.approved) {
       ok = false;
       report.push(`FAIL ${w.ticket}/${w.repo}: ${profile ? 'profile not approved yet (review it and set approved: true)' : errors.join('; ')}`);

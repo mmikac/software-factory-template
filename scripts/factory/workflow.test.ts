@@ -239,6 +239,8 @@ test('Ready for dev: code, checks, review, PR and CI, without a compliance run f
   const body = readFileSync(path.join(factory, '.factory', 'runs', 'pr-SHOP-1-api.md'), 'utf8');
   for (const part of ['## Plan', '- `npm test`: passed', 'no separate compliance review was run', 'Security checks']) assert.ok(body.includes(part), part);
   assert.deepEqual(readEvents(factory).at(-1)?.prs, { api: 'https://github.com/acme/api/pull/1' });
+  assert.match(w.board.t.comments.at(-1)?.body ?? '', /pull\/1 \(its checks and CI passed\)/);
+  assert.match(w.runs[1].prompt, /The repo checks passed\./);
   assert.deepEqual(w.steps, ['1 SHOP-1: writing tests and code (coder)', '2 SHOP-1: running the checks', '3 SHOP-1: reviewing (reviewer)', '5 SHOP-1: opening the PRs', '6 SHOP-1: waiting for CI']);
 });
 
@@ -303,6 +305,45 @@ test('a docs repo needs no automated tests or checks; the review covers it', asy
   assert.match(w.runs[0].prompt, /api \(docs[\s\S]*documentation/);
   const body = readFileSync(w.gh.find((a) => a[1] === 'create')?.at(-1) ?? '', 'utf8');
   assert.match(body, /## Checks\n- none: a docs repo without check commands/);
+});
+
+/** make scan and make graph turned off, and no approved profile for api. */
+function withoutScanAndGraph(): void {
+  const file = path.join(factory, 'factory.config.yaml');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}scan: { enabled: false }\ngraph: { enabled: false }\n`);
+  writeFileSync(path.join(factory, 'profiles', 'api.yaml'), 'repo: api\napproved: false\nsetup: ["./evil.sh"]\ncheck: ["./evil.sh"]\n');
+}
+
+test('without scan and graph a ticket still goes all the way; what nobody checked is said', async () => {
+  withoutScanAndGraph();
+  // The clone is behind: planning must see the newest code.
+  const clone = path.join(factory, 'ws', 'api');
+  git(factory, 'clone', '-q', originOf('api'), clone);
+  const seed = mkdtempSync(path.join(tmpdir(), 'seed-'));
+  git(seed, 'clone', '-q', originOf('api'), '.');
+  writeFileSync(path.join(seed, 'new.ts'), '1');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-qm', 'newer');
+  git(seed, 'push', '-q', 'origin', 'main');
+  const t = await approvedTicket();
+  assert.ok(existsSync(path.join(clone, 'new.ts')));
+
+  const w = world(t, [goodCode, APPROVE]);
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.equal(w.checks, 0, 'commands nobody approved never run');
+  assert.deepEqual(w.runs[0].allow, []);
+  assert.doesNotMatch(w.runs[0].prompt, /evil/);
+  assert.match(w.runs[0].prompt, /no approved check commands[\s\S]*find it with Grep/);
+  assert.match(w.runs[1].prompt, /Nobody ran the tests, lint or type checks of api yet/);
+  assert.match(readFileSync(path.join(factory, '.factory', 'runs', 'pr-SHOP-1-api.md'), 'utf8'), /## Checks\n- none by the factory/);
+  assert.match(w.board.t.comments.at(-1)?.body ?? '', /api: \S+ \(CI passed; the factory ran no checks of its own\)/);
+});
+
+test('without checks and without CI, the ticket says that nothing ran the tests', async () => {
+  withoutScanAndGraph();
+  const w = world(await approvedTicket(), [goodCode, APPROVE], { pr: { statusCheckRollup: [] } });
+  assert.equal((await w.pick()).state, 'waiting');
+  assert.match(w.board.t.comments.at(-1)?.body ?? '', /nothing ran its tests/);
 });
 
 test('code in the plan still needs an automated test, also next to docs', async () => {

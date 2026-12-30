@@ -10,7 +10,7 @@ A factory is a pure Claude Code setup for **one project**: one Linear or Jira bo
 - Git and GNU Make.
 - Node.js **24.9+** (`.nvmrc`; `make check` refuses older versions: the factory's scripts are TypeScript run by Node, and its state is in Node's built-in SQLite) and Corepack (`corepack enable` gives you the pnpm version pinned in `package.json`; the first command asks once before downloading it: answer yes).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) and the GitHub CLI (`gh`), signed in (`gh auth login`).
-- [graphify](https://github.com/Graphify-Labs/graphify) for the code graph: `pipx install "graphifyy[mcp]==0.9.131"`.
+- Only if you turn the code graph on (section 2.3): [graphify](https://github.com/Graphify-Labs/graphify) : `pipx install "graphifyy[mcp]==0.9.131"`.
 - An API key for your tracker (section 4.1).
 - Or use the devcontainer (section 6), which has all of these.
 
@@ -86,12 +86,30 @@ A second `make init` is refused. Later:
 - `make claude` starts Claude Code in the factory with the code graph, for your own questions. It has no access to the board.
 - Edits happen only in the factory's files and in ticket worktrees (`workspace/.worktrees/<ID>/<repo>`); the clones in `workspace/<repo>` are read-only. The guard enforces this.
 
-### 2.2 Repo profiles: `make scan` (once, again when a repo's tooling changes)
+### 2.2 Repo profiles (optional while `make scan` is off)
+`make scan` is **off** by default for now (docs/adr/0017), and the factory works without it: a repo without an approved profile is checked only by its own CI on the PR. The factory says so on the ticket, and warns when a repo has no CI either.
+
+It is worth writing a small profile by hand, so that problems are found and fixed before the PR, and the coder can run the tests it writes. For a repo called `api`, create `profiles/api.yaml`:
+
+```yaml
+repo: api
+approved: true
+setup: ["pnpm install --frozen-lockfile"]   # once in each ticket's new worktree
+check: ["pnpm lint", "pnpm test"]           # need no database or other service
+ci_only: ["integration tests"]              # optional: what only its CI can run
+```
+
+These commands run on your machine. Commit the file, so your team has it too; `make doctor` shows which repos have one.
+
+**With `make scan` on** (`scan: { enabled: true }` under `settings:` in `project.yaml`), a scout writes the profiles instead, and a repo without an approved one can't be coded in.
+
 A scout agent reads each repo, three at a time, and proposes its **profile**: the setup and check commands, what runs only in CI, the conventions, sensitive paths and which skills apply. The profiles arrive as a PR on the factory (`profiles/<repo>.yaml`) with `approved: false`. Review the commands, set `approved: true`, and merge. The factory never runs a command from an unapproved profile: `make pick` stops at coding until the repos it needs are approved. `make scan R=api,web` scans only those.
 
 Each profile records the commit it was made at (`scanned`), so running `make scan` again reads only repos with new commits, and goes on after a failure with the repos that are missing. A new commit alone is no reason to scan: do it when the setup or check commands change. `make scan ARGS=--all` reads the repos anyway.
 
-### 2.3 Code graph: `make graph`
+### 2.3 Code graph: `make graph` (off for now)
+`make graph` is **off** by default for now (docs/adr/0017): agents find code with search, which costs some more tokens. To turn it on, install graphify (section 1), set `graph: { enabled: true }` under `settings:` in `project.yaml`, and run `make graph`. Then:
+
 `make graph` builds one graph over all the project's repos with [graphify](https://github.com/Graphify-Labs/graphify), offline (tree-sitter, no LLM). It goes to `workspace/.graph/graph.json`. It includes calls between your repos over HTTP and GraphQL (docs/adr/0015). From it the factory builds the short list of files each agent starts from, and agents ask it precise questions through the `graph` MCP server. `make pick` keeps it current: only repos with new commits are indexed again. `make graph ARGS=--all` rebuilds everything. graphify's own `graphify-out/` folders are kept out of git in each clone (`.git/info/exclude`).
 
 ### 2.4 Questions: the chat in the Factory UI
@@ -226,7 +244,7 @@ Unblocking a ticket after the breaker fired: fix or clarify the ticket, run `mak
 ## 8. First-run checklist
 - [ ] `make init && make check` is green
 - [ ] `make init` linked the board and every repo, and cloned them; `project.yaml` and `.mcp.json` committed
-- [ ] `make scan` profiles reviewed, approved and merged; `make graph` built
+- [ ] `profiles/<repo>.yaml` for each repo whose checks should run here (section 2.2)
 - [ ] `make doctor` shows no FAIL
 - [ ] Board statuses, labels and the ticket template exist (section 3)
 - [ ] Branch protection on `main` (section 5)

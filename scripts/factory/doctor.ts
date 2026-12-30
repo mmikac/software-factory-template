@@ -10,6 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isOn } from './config.ts';
 import { graphBuiltAt, graphFile } from './graph.ts';
 import { mcpFile, workspaceRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
@@ -52,7 +53,8 @@ export function laptopChecks(hub: string, exec: Exec = realExec, nodeVersion = p
   tool('gh', ['--version'], 'fail', 'install the GitHub CLI');
   const auth = exec('gh', ['api', 'user', '--jq', '.login'], hub);
   out.push(auth.status === 0 ? { level: 'ok', what: `gh signed in as ${auth.out}` } : { level: 'fail', what: 'gh is not signed in', fix: 'gh auth login' });
-  tool('graphify', ['--version'], 'warn', 'pipx install "graphifyy[mcp]" (the code graph; agents fall back to search without it)');
+  const graph = isOn(hub, 'graph');
+  if (graph) tool('graphify', ['--version'], 'warn', 'pipx install "graphifyy[mcp]" (the code graph; agents fall back to search without it)');
   out.push(existsSync(path.join(hub, 'factory.config.yaml')) ? { level: 'ok', what: 'factory.config.yaml' } : { level: 'fail', what: 'factory.config.yaml missing', fix: 'make init' });
   return out;
 }
@@ -68,7 +70,9 @@ export function projectChecks(hub: string, exec: Exec = realExec): Check[] {
   out.push({ level: 'ok', what: `${p.name}: ${p.tracker}, keys ${p.keys.join(', ')}, ${p.repos.length} repos` });
   const file = mcpFile(hub);
   const servers = existsSync(file) ? Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: object }).mcpServers ?? {}) : [];
-  out.push(servers.includes('graph') ? { level: 'ok', what: 'graph MCP server configured' } : { level: 'warn', what: 'no graph MCP server', fix: 'make graph' });
+  const graph = isOn(hub, 'graph');
+  const scan = isOn(hub, 'scan');
+  if (graph) out.push(servers.includes('graph') ? { level: 'ok', what: 'graph MCP server configured' } : { level: 'warn', what: 'no graph MCP server', fix: 'make graph' });
   if (!p.repos.length) out.push({ level: 'fail', what: 'no repos linked', fix: 'make add-repo REPO=owner/name ROLE=api' });
   const ws = workspaceRoot(hub);
   for (const r of p.repos) {
@@ -77,12 +81,17 @@ export function projectChecks(hub: string, exec: Exec = realExec): Check[] {
     out.push(gh.status === 0 ? { level: 'ok', what: `${id}: ${r.owner}/${r.repo} reachable (default branch ${gh.out})` } : { level: 'fail', what: `${id}: ${r.owner}/${r.repo} not reachable with your gh login`, fix: 'check access to the repo, or gh auth refresh' });
     out.push(existsSync(path.join(ws, r.name, '.git')) ? { level: 'ok', what: `${id}: cloned` } : { level: 'fail', what: `${id}: not cloned in ${ws}`, fix: 'make init-clone' });
     const { profile, errors } = readProfile(hub, r.name);
+    if (!scan && !profile?.approved) {
+      out.push({ level: 'warn', what: `${id}: ${profile ? 'profile not approved' : errors.join('; ')}: only its CI checks a change`, fix: `fine if it has CI; to run its checks here too, write profiles/${r.name}.yaml (SETUP.md section 2.2)` });
+      continue;
+    }
     if (!profile) out.push({ level: 'warn', what: `${id}: ${errors.join('; ')}`, fix: `make scan R=${r.name}, then review and merge the profiles PR` });
     else if (!profile.approved) out.push({ level: 'warn', what: `${id}: profile not approved: tickets can be refined but not coded`, fix: 'review the commands in the profile and set approved: true' });
     else out.push({ level: 'ok', what: `${id}: profile approved (check: ${profile.check.join('; ') || 'nothing to run'})` });
   }
   const built = graphBuiltAt(hub);
-  out.push(built ? { level: 'ok', what: `code graph updated ${built.toISOString().slice(0, 16)}Z (make pick keeps it current)` } : { level: 'warn', what: `code graph not built (${graphFile(hub)})`, fix: 'make graph' });
+  if (!graph) out.push({ level: 'ok', what: 'code graph turned off: agents find code with search' });
+  else out.push(built ? { level: 'ok', what: `code graph updated ${built.toISOString().slice(0, 16)}Z (make pick keeps it current)` } : { level: 'warn', what: `code graph not built (${graphFile(hub)})`, fix: 'make graph' });
   return out;
 }
 

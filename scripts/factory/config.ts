@@ -33,6 +33,12 @@ export function merge(base: unknown, over: unknown): unknown {
   return out;
 }
 
+/** Parts of the factory that can be turned off (docs/adr/0017). */
+export function isOn(factory: string, part: 'scan' | 'graph'): boolean {
+  return getPath(loadConfig(factory), `${part}.enabled`) !== false;
+}
+export const howToTurnOn = (part: 'scan' | 'graph'): string => `To turn it on, add to project.yaml under settings: ${part}: { enabled: true }`;
+
 function readYaml(file: string): unknown {
   if (!existsSync(file)) return {};
   try {

@@ -105,7 +105,7 @@ Everything else has a default and is not asked; you change it in the Factory UI 
 | Tokens per ticket, turns per step, fix rounds | 2,000,000, 60, 3 |
 | Port of the Factory UI | 4310 |
 
-Then: `make scan` (the scout proposes the profiles as a PR), `make graph`, `make doctor`, `make ui` and `make pick`. Secrets stay out of git and away from agents: the key is in the gitignored `.env`, which only the factory's code reads. Other tools (Sentry, Slack, …) are added as MCP servers with `make connect`.
+`make scan` and `make graph` are off by default for now (docs/adr/0017): profiles are optional and written by hand, and agents search the code. Then: `make doctor`, `make ui` and `make pick`. Secrets stay out of git and away from agents: the key is in the gitignored `.env`, which only the factory's code reads. Other tools (Sentry, Slack, …) are added as MCP servers with `make connect`.
 
 ---
 
@@ -139,6 +139,8 @@ One factory serves one project. For five projects, make five factories from the 
 ---
 
 ## 6. Repo profiles (the scout)
+
+*`make scan` is off by default for now (docs/adr/0017). A profile is then optional and written by hand; without an approved one only the repo's CI checks a change.*
 
 For each linked repo, the read-only **scout** agent reads the repo once and writes `profiles/<repo>.yaml`:
 
@@ -321,6 +323,8 @@ The questions chat and the settings (docs/adr/0016) are the UI's only writes. Ap
 ---
 
 ## 15. Code graph (graphify)
+
+*Off by default for now (docs/adr/0017); agents use search instead.*
 
 - One graph over **all the project's linked repos**, in `workspace/.graph/`, with the calls between repos over HTTP and GraphQL (docs/adr/0015). `make pick` keeps it current: only repos with new commits are indexed again, and a ticket gets its own graph for the review.
 - Code builds each agent's **context pack** from it: the files that matter for the ticket or plan, their symbols, and what uses them, in about 4,000 tokens at most. The reviewer gets what depends on the change.

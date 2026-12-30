@@ -26,7 +26,7 @@ import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Document, parseDocument } from 'yaml';
-import { getPath, loadConfig } from './config.ts';
+import { getPath, isOn, loadConfig } from './config.ts';
 import { trackerKeys, type TrackerKeys } from './env.ts';
 import { commandEnv } from './git-env.ts';
 import { GRAPH_SERVER } from './graph.ts';
@@ -424,7 +424,8 @@ async function main(): Promise<void> {
     const c = await withProgress((progress) => addRepo(factory, { url, role }, { clone, progress }));
     console.log(`Linked ${c.link.owner}/${c.link.repo} (${c.link.role}), default branch ${c.link.default_branch}.`);
     for (const w of c.warnings) console.log(`  warning: ${w}`);
-    console.log('Next: make scan R=' + c.link.name + ' (its profile), then make graph.');
+    const next = [...(isOn(factory, 'scan') ? [`make scan R=${c.link.name} (its profile)`] : []), ...(isOn(factory, 'graph') ? ['make graph'] : []), 'make doctor'];
+    console.log(`Next: ${next.join(', then ')}.`);
     return;
   }
   if (args[0] === 'clone') {
@@ -489,11 +490,14 @@ async function main(): Promise<void> {
   }
   console.log('  settings: the defaults (OWASP only, Hetzner storage, budgets, branch names). Change them any time in make ui > Settings');
   console.log('\nNext:');
-  console.log('  1. on the board: the claude labels and the factory statuses (SETUP.md section 3)');
-  console.log('  2. make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)');
-  console.log('  3. make graph    (the code graph across the repos)');
-  console.log('  4. make doctor   (checks that everything is in place)');
-  console.log('  5. make ui, and make pick in another terminal');
+  const next = [
+    'on the board: the claude labels and the factory statuses (SETUP.md section 3)',
+    ...(isOn(factory, 'scan') ? ['make scan     (the scout proposes repo profiles as a PR on this factory; approve them there)'] : []),
+    ...(isOn(factory, 'graph') ? ['make graph    (the code graph across the repos)'] : []),
+    'make doctor   (checks that everything is in place)',
+    'make ui, and make pick in another terminal',
+  ];
+  next.forEach((line, i) => console.log(`  ${i + 1}. ${line}`));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

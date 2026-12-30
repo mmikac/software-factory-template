@@ -136,6 +136,15 @@ test('runChecks runs approved profile checks only where there is work, and fails
   const unapproved = runChecks(hub, 'SHOP-7', undefined, () => ({ status: 0, out: '' }));
   assert.equal(unapproved.ok, false);
   assert.match(unapproved.report.join(), /SHOP-7\/web: profile not approved/);
+
+  const config = readFileSync(path.join(hub, 'factory.config.yaml'), 'utf8');
+  writeFileSync(path.join(hub, 'factory.config.yaml'), `${config}\nscan: { enabled: false }\n`);
+  const ran: string[] = [];
+  const left = runChecks(hub, 'SHOP-7', undefined, (cmd) => (ran.push(cmd), { status: 0, out: '' }));
+  writeFileSync(path.join(hub, 'factory.config.yaml'), config);
+  assert.equal(left.ok, true, 'with make scan off, a repo without an approved profile is left to its CI');
+  assert.match(left.report.join(), /skip SHOP-7\/web: no approved profile/);
+  assert.deepEqual(ran, ['make test'], 'approved checks still run, unapproved ones never');
 });
 
 test('removeWorktrees refuses uncommitted work unless forced, and keeps branches', () => {

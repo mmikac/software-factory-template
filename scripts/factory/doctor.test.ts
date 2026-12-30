@@ -64,11 +64,22 @@ test('doctor reports each repo: reachable, cloned, profile, and the graph, with 
     'warn no graph MCP server',
     'fail web: acme/shop-web not reachable with your gh login',
     'fail web: not cloned in ' + `${hub}.ws`,
-    'warn web: no profile for web (make scan)',
+    'warn web: no profile for web',
     'warn code graph not built (' + path.join(`${hub}.ws`, '.graph', 'graph.json') + ')',
   ]);
   assert.ok(checks.some((c) => c.level === 'ok' && c.what === 'api: profile approved (check: pnpm test)'));
   assert.ok(checks.some((c) => c.level === 'ok' && c.what === 'tracker: signed in as Ann'));
+});
+
+test('doctor with scan and graph off asks for neither', async () => {
+  const file = path.join(hub, 'factory.config.yaml');
+  const config = readFileSync(file, 'utf8');
+  writeFileSync(file, `${config}scan: { enabled: false }\ngraph: { enabled: false }\n`);
+  const { checks } = await doctor(hub, tools(['graphify']), board());
+  writeFileSync(file, config);
+  assert.doesNotMatch(checks.map((c) => c.fix ?? '').join(), /make (scan|graph)|pipx/);
+  assert.ok(checks.some((c) => c.level === 'warn' && c.what === 'web: no profile for web: only its CI checks a change'));
+  assert.ok(checks.some((c) => c.what === 'api: profile approved (check: pnpm test)'));
 });
 
 test('doctor fails on a missing key and on missing board statuses', async () => {

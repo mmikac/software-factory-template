@@ -21,11 +21,12 @@ import { fileURLToPath } from 'node:url';
 import { BREAKER_EXIT, createStore, loadBudgets, run as budget } from './budget.ts';
 import { openNote, openThread, readThread, writeThread } from './chat.ts';
 import { AgentError, BudgetError, createAgent, type Agent } from './claude.ts';
-import { getPath, loadConfig } from './config.ts';
+import { getPath, isOn, loadConfig } from './config.ts';
 import { contextPack, impact } from './context.ts';
 import { recordEvent, type FactoryEvent } from './events.ts';
 import { createPr, failureLog, findPr, prStatus, reviewFeedback, updatePr } from './github.ts';
 import { buildGraph, buildTicketGraph, graphFor, readGraph, ticketGraphFile, type Exec } from './graph.ts';
+import { workspaceRoot } from './paths.ts';
 import { readProfile } from './profile.ts';
 import { silent, watchExec, watchShell, withProgress, type Progress } from './progress.ts';
 import { checkTicket, readProject, type Project } from './project.ts';
@@ -34,7 +35,7 @@ import { saveEvidence, securityCheck, toMarkdown } from './security.ts';
 import { clearCheckpoints, getCheckpoint, lock, openStore, setCheckpoint, unlock } from './store.ts';
 import type { FactoryStatus, Ticket, TicketDetail, TrackerAdapter } from './tracker/adapter.ts';
 import { openTracker } from './tracker/index.ts';
-import { branchFor, createWorktrees, realExec, realShell, removeWorktrees, runChecks, type Shell } from './workspace.ts';
+import { branchFor, createWorktrees, realExec, realShell, removeWorktrees, runChecks, updateClone, type Shell } from './workspace.ts';
 
 export interface Deps {
   tracker: TrackerAdapter;
@@ -78,7 +79,7 @@ function repoInfos(factory: string, project: Project, names = project.repos.map(
     .filter((r) => names.includes(r.name))
     .map((r) => {
       const { profile: p } = readProfile(factory, r.name);
-      return { name: r.name, role: r.role, branch: r.default_branch ?? 'main', check: p?.check ?? [], ciOnly: p?.ci_only ?? [], conventions: p?.conventions ?? [], sensitive: p?.sensitive_paths ?? [], skills: p?.skills ?? [], approved: !!p?.approved, ...(dir && { dir: path.join(dir, r.name) }) };
+      return { name: r.name, role: r.role, branch: r.default_branch ?? 'main', check: p?.approved ? p.check : [], ciOnly: p?.ci_only ?? [], conventions: p?.conventions ?? [], sensitive: p?.sensitive_paths ?? [], skills: p?.skills ?? [], approved: !!p?.approved, ...(dir && { dir: path.join(dir, r.name) }) };
     });
 }
 
@@ -192,7 +193,7 @@ export class Workflow {
       return this.wait(t, 'needs_input', 'needs-input', 'add acceptance criteria to the ticket, then move it to Todo');
     }
     this.event(t, 'plan');
-    this.refreshGraph();
+    this.refreshCode();
     const bg = ticketBackground(this.factory, t);
     const thread = readThread(this.factory, t.id);
     const ask = prompt.advisorPrompt(bg, acs, thread?.status === 'resolved' ? thread.summary : undefined);
@@ -243,8 +244,19 @@ export class Workflow {
     return `approve destructive migration ${plan.hash}`;
   }
 
+  /** The advisor plans on the newest code. Building the graph brings the clones up to date too. */
+  private refreshCode(): void {
+    if (isOn(this.factory, 'graph')) return this.refreshGraph();
+    for (const r of this.project.repos) {
+      const dir = path.join(workspaceRoot(this.factory), r.name);
+      const problem = existsSync(path.join(dir, '.git')) ? updateClone(dir, r.default_branch ?? 'main', this.d.exec).problem : 'no clone: run make init-clone';
+      if (problem) this.d.progress.log(`${r.name}: ${problem}`);
+    }
+  }
+
   /** The graph saves tokens but nothing depends on it: a problem with it is a warning. */
   private refreshGraph(ticket?: string): void {
+    if (!isOn(this.factory, 'graph')) return;
     try {
       if (ticket) buildTicketGraph(this.factory, ticket, this.d.exec);
       else for (const s of buildGraph(this.factory, { exec: this.d.exec }).skipped) this.d.progress.log(`graph: ${s}`);
@@ -263,7 +275,7 @@ export class Workflow {
       throw new Stop(`${t.id} has a destructive migration that nobody approved. Comment on the ticket: ${this.approval(plan)}  then move it to ${this.status('ready_for_dev')} again`);
     }
     const unapproved = repoInfos(this.factory, this.project, plan.repos).filter((r) => !r.approved).map((r) => r.name);
-    if (unapproved.length) throw new Stop(`no approved profile for ${unapproved.join(', ')}: run make scan R=${unapproved.join(',')}, then review and merge the profiles PR`);
+    if (unapproved.length && isOn(this.factory, 'scan')) throw new Stop(`no approved profile for ${unapproved.join(', ')}: run make scan R=${unapproved.join(',')}, then review and merge the profiles PR`);
 
     // Another plan means other work: forget what was done for the old one.
     if (getCheckpoint(this.factory, t.id, 'plan') !== plan.hash) {
@@ -295,7 +307,7 @@ export class Workflow {
       await this.code(t, prompt.fixPrompt(problem), work);
     }
     const prs = this.prs(t.id);
-    await this.comment(t, `**Factory: ready for your review**\n\n${Object.entries(prs).map(([r, u]) => `- ${r}: ${u}`).join('\n')}\n\nThe checks, the review and CI passed. Merge them when you agree.`);
+    await this.comment(t, `**Factory: ready for your review**\n\n${work.repos.map((r) => `- ${r.name}: ${prs[r.name]} (${this.verified(t.id, r)})`).join('\n')}\n\nThe factory's review passed. Merge them when you agree.`);
     this.event(t, 'in-review', { prs });
     await this.d.tracker.setStatus(t.id, 'in_review');
     return { ticket: t.id, state: 'waiting', message: `ready for review: ${Object.values(prs).join(' ')}` };
@@ -427,7 +439,7 @@ export class Workflow {
       }
     }
     const own = ticketGraphFile(this.factory, t.id);
-    const affected = existsSync(own) ? impact(readGraph(own), diffs.flatMap((d) => d.files.map((f) => `${d.repo.name}/${f}`))) : '';
+    const affected = isOn(this.factory, 'graph') && existsSync(own) ? impact(readGraph(own), diffs.flatMap((d) => d.files.map((f) => `${d.repo.name}/${f}`))) : '';
     const sessionId = randomUUID();
     const a = await this.d.agent({ ...base, sessionId, prompt: prompt.reviewPrompt(w, diffs, affected) });
     setCheckpoint(this.factory, t.id, 'reviewer', sessionId);
@@ -509,6 +521,15 @@ export class Workflow {
     return undefined;
   }
 
+  /** What ran on this repo's change, for the person who merges it. */
+  private verified(id: string, r: prompt.RepoInfo): string {
+    const row = openStore(this.factory).prepare('SELECT checks FROM prs WHERE ticket = ? AND repo = ?').get(id, r.name) as { checks: string } | undefined;
+    const ci = row?.checks === 'passed';
+    if (r.check.length) return ci ? 'its checks and CI passed' : 'its checks passed; it has no CI';
+    if (ci) return 'CI passed; the factory ran no checks of its own';
+    return r.role === 'docs' ? 'nothing to run' : '**nothing ran its tests**: no check commands and no CI. Run them yourself before you merge';
+  }
+
   private prBody(t: TicketDetail, w: prompt.Work, r: Diff['repo']): string {
     const review = JSON.parse(getCheckpoint(this.factory, t.id, 'review') ?? '{"coverage":[],"notes":[]}') as prompt.Review;
     const evidence = path.join(this.factory, '.factory', 'evidence', t.id);
@@ -520,7 +541,7 @@ export class Workflow {
       ...(related.length ? [`## Related PRs\n${related.map(([name, url]) => `- ${name}: ${url}`).join('\n')}`] : []),
       `## Plan\n${w.plan.plan}`,
       `## Test cases\n${w.plan.testCases}\n\n${review.coverage.map((c) => `- ${c.criterion}: ${c.by}`).join('\n')}`,
-      `## Checks\n${r.check.map((c) => `- \`${c}\`: passed`).join('\n') || `- none: a ${r.role} repo without check commands`}\n- fix rounds used: ${b.fixRounds}${r.ciOnly.length ? `\n- only CI can verify: ${r.ciOnly.join('; ')}` : ''}`,
+      `## Checks\n${r.check.map((c) => `- \`${c}\`: passed`).join('\n') || (r.approved ? `- none: a ${r.role} repo without check commands` : '- none by the factory: it has no approved check commands for this repo, so CI must confirm the change')}\n- fix rounds used: ${b.fixRounds}${r.ciOnly.length ? `\n- only CI can verify: ${r.ciOnly.join('; ')}` : ''}`,
       `## Review\nApproved by the factory's reviewer against the plan.${review.notes.length ? `\n${review.notes.map((n) => `- ${n}`).join('\n')}` : ''}`,
       `## Compliance\n${file('compliance.md')}\n${file('security.md')}\n**Change control:** the plan was approved on ${t.id} by moving it to ${this.status('ready_for_dev')}; a human reviews and merges this PR.`,
     ].join('\n\n');

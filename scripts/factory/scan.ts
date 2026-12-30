@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { createAgent, type Agent } from './claude.ts';
+import { howToTurnOn, isOn } from './config.ts';
 import { workspaceRoot } from './paths.ts';
 import { PROFILE_LISTS, profilePath, scanDir, validateProfile } from './profile.ts';
 import { openProfilesPr } from './profiles-pr.ts';
@@ -133,6 +134,7 @@ async function inParallel<T>(items: T[], work: (item: T) => Promise<void>): Prom
 }
 
 export async function scan(factory: string, opts: { only?: string[]; all?: boolean }, deps: ScanDeps): Promise<ScanResult> {
+  if (!isOn(factory, 'scan')) throw new Error(`make scan is turned off in this factory, and make pick doesn't need it. To have a repo's checks run on your machine, write profiles/<repo>.yaml yourself (SETUP.md section 2.2). ${howToTurnOn('scan')}`);
   const { progress } = deps;
   const chosen = choose(factory, opts.only ?? []);
   if (lock(factory, LOCK) === 'busy') throw new Error('make scan is already running in this factory');

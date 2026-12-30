@@ -3,6 +3,7 @@
 //
 //   node scripts/factory/graph.ts build [--all]   (make graph) fetch the repos and index those
 //                                                 with new commits, or all of them
+//   node scripts/factory/graph.ts mcp-file        the MCP servers for `make claude`
 //
 // graphify (pipx install "graphifyy[mcp]") indexes each repo with tree-sitter (offline, no
 // LLM) and merges them. contracts.ts then adds the calls that cross repos over HTTP and
@@ -16,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { howToTurnOn, isOn } from './config.ts';
 import { contractLinks, scanContracts } from './contracts.ts';
 import { commandEnv } from './git-env.ts';
 import { mcpFile, workspaceRoot, worktreesRoot } from './paths.ts';
@@ -65,9 +67,23 @@ export function ticketGraphFile(factory: string, ticket: string): string {
   return path.join(graphDir(factory), `${ticket.toUpperCase()}.json`);
 }
 
-/** The best graph there is for a ticket: its own, else the project's, else none. */
+/** The best graph there is for a ticket: its own, else the project's, else none (also when the graph is off). */
 export function graphFor(factory: string, ticket: string): string | undefined {
-  return [ticketGraphFile(factory, ticket), graphFile(factory)].find((f) => existsSync(f));
+  return isOn(factory, 'graph') ? [ticketGraphFile(factory, ticket), graphFile(factory)].find((f) => existsSync(f)) : undefined;
+}
+
+/** The MCP servers an agent gets: .mcp.json, without the graph server when the graph is off. */
+export function agentMcpFile(factory: string): string | undefined {
+  const file = mcpFile(factory);
+  if (!existsSync(file) || isOn(factory, 'graph')) return existsSync(file) ? file : undefined;
+  const mcp = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: Record<string, unknown> };
+  const { graph: _off, ...mcpServers } = mcp.mcpServers ?? {};
+  const out = path.join(factory, '.factory', 'mcp.json');
+  mkdirSync(path.dirname(out), { recursive: true });
+  const tmp = `${out}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ ...mcp, mcpServers }, null, 2) + '\n');
+  renameSync(tmp, out); // another run may be reading it
+  return out;
 }
 
 export function readGraph(file: string): Graph {
@@ -162,6 +178,7 @@ export function graphBuiltAt(factory: string): Date | undefined {
  * used as it is; one that can't be indexed is left out and named in `skipped`.
  */
 export function buildGraph(factory: string, opts: { all?: boolean; exec?: Exec; progress?: Progress } = {}): GraphResult {
+  if (!isOn(factory, 'graph')) throw new Error(`the code graph is turned off in this factory, and nothing needs it: agents find code with search. ${howToTurnOn('graph')}`);
   const progress = opts.progress ?? silent;
   const exec = watchExec(opts.exec ?? realExec, progress);
   if (exec('graphify', ['--help'], factory).status !== 0) throw new Error('graphify is not installed. Install it: pipx install "graphifyy[mcp]" (SETUP.md)');
@@ -230,6 +247,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const factory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const [cmd, ...args] = process.argv.slice(2);
   try {
+    if (cmd === 'mcp-file') {
+      console.log(agentMcpFile(factory) ?? '');
+      process.exit(0);
+    }
     if (cmd !== 'build' || args.some((a) => a !== '--all')) {
       process.stderr.write('usage: graph.ts build [--all]\n');
       process.exit(2);

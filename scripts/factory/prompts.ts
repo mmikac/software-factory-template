@@ -79,6 +79,7 @@ function repoText(r: RepoInfo): string {
   return [
     `- ${r.name} (${r.role}, default branch ${r.branch})${r.dir ? ` worktree: ${r.dir}` : ''}`,
     ...(note ? [`  - ${note}`] : []),
+    ...(r.approved ? [] : ['  - the factory has no approved check commands for it: only its CI checks a change']),
     ...(r.check.length ? [`  - checks: ${r.check.map((c) => `\`${c}\``).join(', ')}`] : []),
     ...(r.ciOnly.length ? [`  - only its CI can run: ${r.ciOnly.join('; ')}`] : []),
     ...(r.conventions.length ? [`  - its conventions: ${r.conventions.join(', ')}`] : []),
@@ -89,7 +90,7 @@ function repoText(r: RepoInfo): string {
 const skillsText = (repos: RepoInfo[], compliance: string[], storage: string): string =>
   `Skills for this project: ${[...new Set(['owasp-secure-coding', ...compliance, ...repos.flatMap((r) => r.skills)])].join(', ')}. Load one only when this change touches its area.${storage === 'none' ? '' : ` The project's file storage is S3-compatible, provider: ${storage}.`}`;
 
-const code = (pack: string): string => `## The code that matters\n${pack || 'No code graph match: use the graph tools or Grep.'}`;
+const code = (pack: string): string => `## The code that matters\n${pack || 'Nothing was preselected: find it with Grep (or the graph tools, if you have them).'}`;
 
 /** Ticket, repos and code: the background of the advisor's planning and of its chat. */
 export function background(t: TicketDetail, repos: RepoInfo[], compliance: string[], storage: string, pack: string): string {
@@ -269,12 +270,18 @@ function diffText(diffs: { repo: RepoInfo; diff: string; stat: string }[]): stri
     .join('\n\n');
 }
 
+/** What the reviewer may take for granted about the repo checks. */
+function notRun(w: Work): string {
+  const names = w.repos.filter((r) => !r.approved).map((r) => r.name);
+  return names.length ? `Nobody ran the tests, lint or type checks of ${names.join(', ')} yet (its CI does after you): look harder at whether the code compiles and the tests really pass. ` : 'The repo checks passed. ';
+}
+
 export function reviewPrompt(w: Work, diffs: Parameters<typeof diffText>[0], impact: string): string {
   return [
     approved(w),
     `## The change (lockfiles left out)\n${diffText(diffs)}`,
     ...(impact ? [`## Code outside the diff that uses what changed\n${impact}`] : []),
-    'The repo checks, the secret scan and the test ids were already checked by code. Review the change and return the given structure.',
+    `${notRun(w)}The secret scan and the test ids were already checked by code. Review the change and return the given structure.`,
   ].join('\n\n');
 }
 

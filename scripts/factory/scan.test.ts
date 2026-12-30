@@ -175,6 +175,13 @@ test('offline it uses the clone as it is, and says so', async () => {
   assert.match(s.logs[0], /warning: api: fetch failed/);
 });
 
+test('turned off, it reads nothing and says what to do instead', async () => {
+  const s = setup(['api']);
+  writeFileSync(path.join(s.factory, 'factory.config.yaml'), 'scan: { enabled: false }\n');
+  await assert.rejects(s.run(), /turned off.*write profiles\/<repo>\.yaml yourself/);
+  assert.equal(s.asked.length, 0);
+});
+
 test('mistakes stop it before a model runs', async () => {
   const s = setup();
   await assert.rejects(s.run({ only: ['nope'] }), /not linked to this factory: nope \(linked: api, web\)/);

@@ -537,7 +537,7 @@ function render(): void {
   document.getElementById('usage')!.textContent = usageLine(s);
   document.getElementById('updated')!.textContent = s.sync.error ? `board not synced: ${s.sync.error}` : s.sync.at ? `board synced ${ago(s.sync.at)}` : 'board not synced yet';
   if (!s.project) {
-    main.replaceChildren(h('p', { class: 'empty' }, 'This factory has no project yet. Run make init, then make scan and make graph.'));
+    main.replaceChildren(h('p', { class: 'empty' }, 'This factory has no project yet. Run make init first.'));
     return;
   }
   main.replaceChildren(page(s));

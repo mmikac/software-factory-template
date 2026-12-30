@@ -13,6 +13,12 @@ label: claude              # eligible for the factory
 lock_label: claude-working # set on pickup, removed at the end
 blocked_label: claude-blocked  # circuit breaker fired; needs a human
 
+# Off for now (docs/adr/0017). Turn one on for this factory in project.yaml, under `settings:`.
+scan:
+  enabled: false           # make scan. Off: a repo needs no profile; without an approved one only its CI checks a change
+graph:
+  enabled: false           # make graph. Off: agents find code with search
+
 git:
   branches:                # a ticket's branch is <prefix><ticket-id>, e.g. bugfix/eng-123
     feature: feature/

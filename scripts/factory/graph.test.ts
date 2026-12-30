@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { buildGraph, buildTicketGraph, ensureGraphServer, graphBuiltAt, graphFile, graphFor, readGraph, type Exec, type Graph } from './graph.ts';
+import { agentMcpFile, buildGraph, buildTicketGraph, ensureGraphServer, graphBuiltAt, graphFile, graphFor, readGraph, type Exec, type Graph } from './graph.ts';
 
 let hub: string;
 
@@ -126,5 +126,23 @@ describe('graph', () => {
     assert.throws(() => buildGraph(hub, { exec: () => ({ status: null, out: '' }) }), /graphify is not installed/);
     assert.throws(() => buildGraph(hub, { exec: fake([], { fail: ['api'] }) }), /no repo could be indexed/);
     assert.equal(graphBuiltAt(hub), undefined);
+  });
+});
+
+describe('the graph turned off', () => {
+  it('builds nothing, is used by nobody, and agents do not get its server', () => {
+    project(['api']);
+    buildGraph(hub, { exec: fake([]) });
+    assert.ok(graphFor(hub, 'SHOP-1'));
+    assert.equal(agentMcpFile(hub), path.join(hub, '.mcp.json'));
+
+    writeFileSync(path.join(hub, 'factory.config.yaml'), 'graph: { enabled: false }\n');
+    assert.throws(() => buildGraph(hub, { exec: fake([]) }), /turned off.*graph: \{ enabled: true \}/);
+    assert.equal(graphFor(hub, 'SHOP-1'), undefined, 'an older graph is not used');
+    const servers = JSON.parse(readFileSync(agentMcpFile(hub) ?? '', 'utf8')) as { mcpServers: object };
+    assert.deepEqual(Object.keys(servers.mcpServers), ['sentry'], 'the other servers stay');
+
+    writeFileSync(path.join(hub, 'project.yaml'), `${readFileSync(path.join(hub, 'project.yaml'), 'utf8')}settings: { graph: { enabled: true } }\n`);
+    assert.ok(graphFor(hub, 'SHOP-1'), 'a factory can turn it on again');
   });
 });
